@@ -42,6 +42,7 @@
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type
+-- Revision 1.02 - Checked frames written to FRAMES_FILE (view_frames.py)
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -61,7 +62,8 @@ entity tb_shooter_top is
 		GAMEDATA_FILE: string := "../../build/gamedata.bin";
 		ART_FILE: string := "../../build/art.bin";
 		BOOT_ART: boolean := true; -- false: preload the art instead of the boot copy
-		CHECK_FRAMES: positive := 12 -- Frames of the session to check (1 to N_FRAMES)
+		CHECK_FRAMES: positive := 12; -- Frames of the session to check (1 to N_FRAMES)
+		FRAMES_FILE: string := "rtl_frames.txt" -- The checked frames as drawn (run_sim.py keeps it as build/sim/<run>_rtl_frames.txt)
 	);
 end tb_shooter_top;
 
@@ -537,6 +539,9 @@ begin
 		variable s10: string(1 to 10);
 		variable s8: string(1 to 8);
 		variable s640: string(1 to 640);
+		file ff: text;
+		variable ol: line;
+		variable row: string(1 to 640);
 		variable n, k, flow, nsnd, tint: natural;
 		variable snap: std_logic_vector(39 downto 0);
 		variable want_crc, got_crc: std_logic_vector(31 downto 0);
@@ -603,8 +608,11 @@ begin
 		tb_print("art copy done at " & time'image(now));
 
 		-- Frame by frame: once frame k is on the front buffer, compare it
-		-- and the game core's outputs for it
+		-- and the game core's outputs for it. Each checked frame also goes to
+		-- FRAMES_FILE as "F k" and 240 rows of 640 hex digits, the golden's
+		-- format (python tools/model/view_frames.py turns it into PNGs)
 		file_open(gf, GOLDEN_FILE, read_mode);
+		file_open(ff, FRAMES_FILE, write_mode);
 		for f in 0 to CHECK_FRAMES - 1 loop
 			readline(gf, l); -- F
 			readline(gf, l); -- G k flow crc sounds tint
@@ -637,11 +645,14 @@ begin
 			else
 				base := 0;
 			end if;
+			write(ol, string'("F ") & integer'image(f));
+			writeline(ff, ol);
 			bad := 0;
 			for y in 0 to 239 loop
 				readline(gf, l);
 				read(l, s640);
 				for x in 0 to 319 loop
+					row(2 * x + 1 to 2 * x + 2) := to_hex(sram_mem.read(base + y * 320 + x));
 					want := hexval(s640(2 * x + 1)) * 16 + hexval(s640(2 * x + 2));
 					if (to_integer(unsigned(sram_mem.read(base + y * 320 + x))) /= want) then
 						if (bad < 5) then
@@ -652,6 +663,8 @@ begin
 						bad := bad + 1;
 					end if;
 				end loop;
+				write(ol, row);
+				writeline(ff, ol);
 			end loop;
 			check(bad = 0, "frame " & integer'image(f) & " (flow " & integer'image(flow) &
 				") vs the model: " & integer'image(bad) & " wrong pixels", checks, errors);
@@ -664,6 +677,7 @@ begin
 			end if;
 		end loop;
 		file_close(gf);
+		file_close(ff);
 
 		-- The replay unit's CRC log in SRAM, 4 bytes per frame, least significant first
 		for f in 0 to CHECK_FRAMES - 1 loop

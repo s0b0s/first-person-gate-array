@@ -6,7 +6,7 @@ screen, clipped on every side), behind the camera or just below DEPTH_MIN, equal
 (stable order), fullbright and darkened, past the screen edges, and near walls in the
 z-buffer. Expected images come from sprites.draw_sprites, same file format.
 
-Usage: python tools/model/sprite_stress.py     (needs build/art.bin; run build_assets.py first)
+Usage: python tools/model/sprite_stress.py     (builds the art itself with art.art_blob())
 """
 
 import random

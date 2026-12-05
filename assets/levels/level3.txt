@@ -1,5 +1,5 @@
 Level 3, 64 x 64. Start x=7.50 y=31.50 angle=0
-Legend: . open, # tex 1, S tex 2, W tex 3, M tex 4, T tex 5, G tex 6, B tex 7, D tex 8, X exit switch, $ secret, ~ toxic, 1/2 locked doors, m monster, i item
+Legend: P start, . open, # tex 1, S tex 2, W tex 3, M tex 4, T tex 5, G tex 6, B tex 7, D tex 8, X exit switch, $ secret, ~ toxic, 1/2 locked doors, m monster, i item
 Light per tile is in the zone list in tools/model/level.py.
 
 ################################################################

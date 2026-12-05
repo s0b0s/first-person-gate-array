@@ -247,7 +247,7 @@ class Level:
 
     def write_ascii(self, path):
         lines = ["%s, %d x %d. Start x=%.2f y=%.2f angle=%d" % ((self.name, SIZE, SIZE) + self.start),
-                 "Legend: . open, " + ", ".join("%s tex %d" % (c, t) for t, c in WALL_CHARS.items()) +
+                 "Legend: P start, . open, " + ", ".join("%s tex %d" % (c, t) for t, c in WALL_CHARS.items()) +
                  ", X exit switch, $ secret, ~ toxic, 1/2 locked doors, m monster, i item",
                  "Light per tile is in the zone list in tools/model/level.py.", ""]
         sx, sy, _ = self.start

@@ -51,7 +51,7 @@ about 3 to 6 ms of the 16.8 ms frame (the 25 MHz pixel clock gives 59.5 Hz).
 | Move forward / back | W / S, or the up / down arrows |
 | Strafe | A / D |
 | Turn | Mouse, or the left / right arrows |
-| Fire | Left click, or Ctrl |
+| Fire | Left click, or Ctrl (pistol and shotgun: once per press; rifle: hold) |
 | Use (doors, switches) | Space |
 | Run | Shift |
 | Duck | Hold C |
@@ -78,6 +78,11 @@ A Python model of the whole game (`tools/model/`) is the reference. It generates
 textures, levels and sounds and the "golden" frames, game states and audio samples. Every
 hardware block has a self-checking testbench that matches the model bit for bit. The largest
 test boots the complete design from a simulated flash chip and plays a scripted session.
+
+To look at what the game draws, `tools/model/view_frames.py` saves frames as PNG images in
+`build/preview/`: `session 60 300` renders frames 60 and 300 of the test session from the model,
+and `file build/sim/tb_shooter_top_BOOT_ARTfalse_CHECK_FRAMES12_rtl_frames.txt` shows the frames the system test read
+back from the simulated design (saved on every run).
 
 ## Repository layout
 
@@ -112,8 +117,12 @@ files into `build/` that the testbenches and the flash image read.
 | Check the code style | `python tools/style/check_vhdl_style.py` and `python tools/style/check_vhdl_structure.py` |
 | Build the bitstream and flash image | `vivado -mode batch -source scripts/build.tcl -tclargs shooter_top` |
 
-The build writes `build/shooter_top/shooter_top.bit` (load straight into the FPGA) and
-`shooter_top.mcs` (program into flash so the game boots on its own). `bringup_top` (board and
+The build writes `build/shooter_top/shooter_top.bit` and `shooter_top.mcs`. Program the
+`.mcs` into the board's flash (Vivado Hardware Manager: Add Configuration Memory Device, then
+program it): it holds the design and the game data (art, level, sounds, music), and the game
+boots from it on its own. Loading only the `.bit` into the FPGA keeps whatever game data the
+flash held before; the design checks that the game data was built together with it and, if
+not, loads nothing from it and lights the RGB LED blue. `bringup_top` (board and
 wiring test pages) and `game_top` (the first playable maze) build the same way.
 
 ## Watching the game without a monitor

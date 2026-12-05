@@ -16,7 +16,7 @@ One PLAYING frame, in this order (the RTL matches it, every random() call includ
   5. use: door / locked door / exit switch 0.75 tile ahead
   6. weapon: select, cooldown, fire (hitscan against the last frame's spans)
   7. actors 0..31 in index order (actions, timers, fireballs); spawned actors take free slots
-  8. doors; boss timer; death check; HUD timers
+  8. doors; boss timer; flash and message timers; death check
 random(): a 16-bit LFSR (x^16 + x^15 + x^13 + x^4 + 1) advanced once per call, returning the
 low 8 bits; seeded with 0xACE1 xor (level << 8) at each level load.
 """
@@ -145,6 +145,7 @@ class Game:
         self.flow = TITLE
         self.level = 1
         self.prev_fire = False
+        self.fire_edge = False     # fire pressed this frame (set at the start of step())
         self.debug = False
         self.player = Player()
         self.saved = Player()
@@ -552,7 +553,7 @@ class Game:
         if best is not None:
             self.damage_actor(best[0], dmg)
 
-    def weapon(self, s, spans, zwall):
+    def weapon(self, s, spans, zwall, fire_edge):
         p = self.player
         if s.wsel and (p.weapons >> (s.wsel - 1)) & 1:
             p.weapon = s.wsel
@@ -562,7 +563,10 @@ class Game:
             self.cooldown -= 1
         if self.flash > 0:
             self.flash -= 1
-        if s.fire and self.cooldown == 0:
+        # Pistol and shotgun fire once per press (holding the button does not repeat); the
+        # rifle fires while the button is held, every COOLDOWN[3] frames
+        trigger = s.fire if p.weapon == 3 else fire_edge
+        if trigger and self.cooldown == 0:
             if p.weapon == 1 and p.bullets > 0:
                 p.bullets -= 1
                 self.cooldown, self.flash = COOLDOWN[1], 4
@@ -694,9 +698,9 @@ class Game:
     def step(self, s, spans=(), zwall=None):
         zwall = zwall or [0xFFFF] * 320
         self.sounds = []
-        fire_edge = s.fire and not self.prev_fire
+        self.fire_edge = s.fire and not self.prev_fire
         self.prev_fire = s.fire
-        go = s.use or fire_edge
+        go = s.use or self.fire_edge
         if s.debug:
             self.debug = not self.debug
         if self.flow == TITLE:
@@ -788,7 +792,7 @@ class Game:
         if s.use:
             self.use()
         # 6. Weapon
-        self.weapon(s, spans, zwall)
+        self.weapon(s, spans, zwall, self.fire_edge)
         # 7. Actors
         for i in range(32):
             self.actor_step(i)

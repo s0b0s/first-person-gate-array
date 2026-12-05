@@ -25,17 +25,17 @@
 --                 RESP_TIMEOUT_CYCLES (the self-test after FF takes up to
 --                 about 500 ms) counts a retry and starts over after the
 --                 start-up delay.
---                 Streaming, 100 packets/s of 3 bytes (4 with the wheel;
---                 the last rate set, 80, applies, which is still more than
---                 once a frame). Byte 1: bit 0 left, 1 right, 2 middle, 3
---                 always '1', 4 X sign, 5 Y sign, 6 X overflow, 7 Y
---                 overflow; byte 2: dx 7:0; byte 3: dy 7:0; byte 4: dz,
+--                 Streaming at 80 packets/s (the last rate the wheel
+--                 detection set; still more than once a frame), 3 bytes
+--                 each (4 with the wheel). Byte 1: bit 0 left, 1 right,
+--                 2 middle, 3 always '1', 4 X sign, 5 Y sign, 6 X overflow,
+--                 7 Y overflow; byte 2: dx 7:0; byte 3: dy 7:0; byte 4: dz,
 --                 8-bit two's complement, positive = wheel turned toward
 --                 the user. dx, dy are 9-bit two's complement, Y up
 --                 positive.
 --                 A first byte without bit 3 is dropped (slipped
 --                 framing); a gap over PACKET_GAP_CYCLES also starts a new
---                 packet (bytes about 1 ms apart, packets 10 ms). Overflow
+--                 packet (bytes about 1 ms apart, packets 12.5 ms). Overflow
 --                 packets are dropped. AA 00 as the first two bytes means
 --                 a replug (an AA first byte has Y overflow set, so it is
 --                 never a real packet): start over from FF.

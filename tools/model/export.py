@@ -225,7 +225,7 @@ def golden_image(path, image):
     write(path, "\n".join(lines) + "\n")
 
 
-def game_tables_pkg(path, states, type_rows, fire_vel, sound_priority, frame_table, names):
+def game_tables_pkg(path, states, type_rows, fire_vel, sound_priority, frame_table, names, data_id):
     """State table, monster parameters, fireball directions, sound priorities, art frame table."""
     st_lines = []
     for i, w in enumerate(states):
@@ -247,8 +247,9 @@ def game_tables_pkg(path, states, type_rows, fire_vel, sound_priority, frame_tab
         game.py): the 128-entry actor state table (4:0 frame, 10:5
         duration, 14:11 action, 21:15 next), the parameters of the four
         monster types, the 16 fireball velocities, the sound
-        priorities and the sprite art frame table (offset from
-        ART_BASE, width, height; column-major texels).""")
+        priorities, the sprite art frame table (offset from
+        ART_BASE, width, height; column-major texels) and the content
+        ID of the matching game data (tools/model/data_id.py).""")
     text += """library IEEE;
 use IEEE.std_logic_1164.all;
 
@@ -285,9 +286,12 @@ package game_tables_pkg is
 	constant FRAME_TABLE: frame_table_t := (
 %s
 	);
+	-- Content ID of the game data this design expects (tools/model/data_id.py): the
+	-- asset loader compares it with bytes 8 and 9 of the flash image
+	constant DATA_ID: natural := %d;
 end package game_tables_pkg;
 """ % ("\n".join(st_lines), "\n".join(type_lines), "\n".join(vel_lines), len(sound_priority) - 1,
-       ", ".join(str(p) for p in sound_priority), len(frame_table) - 1, "\n".join(frm_lines))
+       ", ".join(str(p) for p in sound_priority), len(frame_table) - 1, "\n".join(frm_lines), data_id)
     write(path, text)
 
 

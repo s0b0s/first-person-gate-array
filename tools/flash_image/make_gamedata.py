@@ -3,7 +3,8 @@
 Layout (little endian, offsets from the start of the image):
 
     0x0000  8 bytes   magic "FPGADATA" (the bring-up page shows these bytes)
-    0x0008  u16       format version (1)
+    0x0008  u16       data ID (tools/model/data_id.py): the asset loader only accepts the image
+                      built together with its bitstream
     0x000A  u16       number of directory entries N
     0x000C  N x 12    directory: u32 id, u32 offset, u32 length
     ...               items, each aligned to 256 bytes
@@ -45,7 +46,7 @@ def test_pattern():
     return bytes((7 * i + 3) & 0xFF for i in range(4096))
 
 
-def build(items):
+def build(items, ident):
     header_len = 12 + 12 * len(items)
     offset = (header_len + ITEM_ALIGN - 1) // ITEM_ALIGN * ITEM_ALIGN
     directory = b""
@@ -55,7 +56,7 @@ def build(items):
         pad = (-len(data)) % ITEM_ALIGN
         body += data + b"\xFF" * pad
         offset += len(data) + pad
-    header = b"FPGADATA" + struct.pack("<HH", 1, len(items)) + directory
+    header = b"FPGADATA" + struct.pack("<HH", ident, len(items)) + directory
     header += b"\xFF" * ((-len(header)) % ITEM_ALIGN)
     image = header + body
     assert len(image) <= MAX_BYTES, "game data too large: %d bytes" % len(image)
@@ -65,18 +66,21 @@ def build(items):
 def main():
     sys.path.insert(0, str(ROOT / "tools" / "model"))
     import art
+    import data_id
     import audio
     import level
     items = [(ID_TEST_PATTERN, test_pattern())]
-    for n, make in enumerate(level.LEVELS):
-        items.append((ID_LEVEL + n, make().binary()))
+    levels = [make().binary() for make in level.LEVELS]
+    for n, data in enumerate(levels):
+        items.append((ID_LEVEL + n, data))
     items.append((ID_MAZE, level.level_maze().binary()))
-    items.append((ID_ART, art.art_blob()[0]))
+    art_data = art.art_blob()[0]
+    items.append((ID_ART, art_data))
     for sid, blob in enumerate(audio.sound_blobs()):
         items.append((ID_SOUND + sid, blob))
     for n, blob in enumerate(audio.music_blobs()):
         items.append((ID_MUSIC + n, blob))
-    image = build(items)
+    image = build(items, data_id.data_id(art_data, levels))
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_bytes(image)
     print("wrote %s, %d bytes" % (OUT.relative_to(ROOT), len(image)))

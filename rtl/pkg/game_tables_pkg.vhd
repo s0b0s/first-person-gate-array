@@ -14,8 +14,9 @@
 --                 game.py): the 128-entry actor state table (4:0 frame, 10:5
 --                 duration, 14:11 action, 21:15 next), the parameters of the four
 --                 monster types, the 16 fireball velocities, the sound
---                 priorities and the sprite art frame table (offset from
---                 ART_BASE, width, height; column-major texels).
+--                 priorities, the sprite art frame table (offset from
+--                 ART_BASE, width, height; column-major texels) and the content
+--                 ID of the matching game data (tools/model/data_id.py).
 --
 -- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std
 --
@@ -186,4 +187,7 @@ package game_tables_pkg is
 		(189440, 64, 64), -- frame 56
 		(193536, 64, 64) -- frame 57
 	);
+	-- Content ID of the game data this design expects (tools/model/data_id.py): the
+	-- asset loader compares it with bytes 8 and 9 of the flash image
+	constant DATA_ID: natural := 9346;
 end package game_tables_pkg;

@@ -1,7 +1,7 @@
 # Non-project Vivado build: synthesis, implementation, reports, bitstream, flash image.
 #
 # Usage (from the repository root):
-#   vivado -mode batch -source scripts/build.tcl -tclargs [top] [sram_cycles]
+#   vivado -mode batch -source scripts/build.tcl -tclargs [top]
 #   top          top-level entity, default bringup_top
 #   Windows:     D:\Xilinx\2025.1\Vivado\bin\vivado.bat -mode batch -source scripts/build.tcl
 #

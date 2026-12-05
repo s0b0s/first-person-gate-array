@@ -202,6 +202,10 @@ def simulate(tag):
     shutil.rmtree(rundir, ignore_errors=True)
     shutil.copytree(WORK / "xsim.dir" / (tag + "_snap"), rundir / "xsim.dir" / (tag + "_snap"))
     code, out = run([tool("xsim"), "--nolog", tag + "_snap", "-R"], tag + "_run.txt", cwd=rundir)
+    # Frames the system test wrote (tools/model/view_frames.py file ...) outlive the run directory
+    frames = rundir / "rtl_frames.txt"
+    if frames.exists():
+        shutil.move(str(frames), str(WORK / (tag + "_rtl_frames.txt")))
     shutil.rmtree(rundir, ignore_errors=True)
     bad = [l for l in out.splitlines()
            if re.match(r"\s*(Error|Failure|FATAL_ERROR|ERROR)", l)]

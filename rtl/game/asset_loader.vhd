@@ -23,13 +23,15 @@
 --                 per tile, index y * 64 + x), start x, y u32 (Q6.16),
 --                 angle u16, actor count u16, 8-byte actor records, level
 --                 number u8.
---                 Each job reads header (check magic), directory (find id)
+--                 Each job reads header (check magic and data ID),
+--                 directory (find id)
 --                 and item, then LD_CLEAR (zero unused actor slots) or
 --                 LD_FLUSH (wait for the last art SRAM write). While an
 --                 art byte waits for its SRAM grant, data_ready_o is low
---                 and the flash reader stops SCK. Bad magic, N = 0 or a
---                 missing id set error_o (held until the next start), no
---                 done_o.
+--                 and the flash reader stops SCK. Bad magic, a data ID
+--                 other than DATA_ID (game_tables_pkg: game data built
+--                 with another bitstream), N = 0 or a missing id set
+--                 error_o (held until the next start), no done_o.
 --                 Clock domain: clk_i (system). Flash-bound (3.1 MB/s):
 --                 about 4 ms per level, 64 ms for the art.
 --
@@ -40,6 +42,7 @@
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Plain signals instead of records; one-process state machine
+-- Revision 1.02 - Data ID check (game data built with this bitstream only)
 -- Additional Comments:
 --                 Items must be shorter than 2^18 bytes. A start pulse
 --                 while busy is ignored.
@@ -49,6 +52,7 @@ use IEEE.std_logic_1164.all;
 use IEEE.numeric_std.all;
 use work.hw_pkg.all;
 use work.render_types_pkg.all;
+use work.game_tables_pkg.all;
 
 entity asset_loader is
 	port(
@@ -107,7 +111,7 @@ architecture arch of asset_loader is
 	signal art: std_logic := '0'; -- '1' art job, '0' level job
 	signal id: std_logic_vector(7 downto 0) := (others => '0');
 	signal idx: unsigned(17 downto 0) := (others => '0'); -- Byte index within the current read
-	signal magic_ok: std_logic := '0';
+	signal hdr_ok: std_logic := '0';
 	signal count: unsigned(15 downto 0) := (others => '0'); -- Directory entries
 	signal ent: unsigned(3 downto 0) := (others => '0'); -- Byte within a directory entry, 0..11
 	signal match: std_logic := '0'; -- Current entry's id matches so far
@@ -157,7 +161,7 @@ begin
 			art <= '0';
 			id <= (others => '0');
 			idx <= (others => '0');
-			magic_ok <= '0';
+			hdr_ok <= '0';
 			count <= (others => '0');
 			ent <= (others => '0');
 			match <= '0';
@@ -212,7 +216,7 @@ begin
 
 				when LD_HDR_REQ =>
 					idx <= (others => '0');
-					magic_ok <= '1';
+					hdr_ok <= '1';
 					if (req_ready_i = '1') then
 						ld_state <= LD_HDR_DATA;
 					end if;
@@ -223,17 +227,27 @@ begin
 						count_n := count;
 						if (idx < 8) then
 							if (data_i /= MAGIC(to_integer(idx(2 downto 0)))) then
-								magic_ok <= '0';
+								hdr_ok <= '0';
+							end if;
+						elsif (idx = 8) then
+							-- Data ID, little endian: the image must be the one built with
+							-- this design (tools/model/data_id.py)
+							if (unsigned(data_i) /= to_unsigned(DATA_ID mod 256, 8)) then
+								hdr_ok <= '0';
+							end if;
+						elsif (idx = 9) then
+							if (unsigned(data_i) /= to_unsigned(DATA_ID / 256, 8)) then
+								hdr_ok <= '0';
 							end if;
 						elsif (idx = 10) then
-							-- Entry count N, little endian (bytes 8 and 9 are the version)
+							-- Entry count N, little endian
 							count_n(7 downto 0) := unsigned(data_i);
 						elsif (idx = 11) then
 							count_n(15 downto 8) := unsigned(data_i);
 						end if;
 						count <= count_n;
 						if (data_last_i = '1') then
-							if ((magic_ok = '0') or (count_n = 0)) then
+							if ((hdr_ok = '0') or (count_n = 0)) then
 								err <= '1';
 								ld_state <= LD_IDLE;
 							else

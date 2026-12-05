@@ -248,7 +248,7 @@ architecture arch of sprite_engine is
 	-- Combinational helpers of the state machine
 	signal rel_x, rel_y: signed(23 downto 0); -- Table entry position minus camera, Q6.16
 	signal sum16: signed(56 downto 0); -- (pa + product) >> 16: depth or lateral
-	signal frame_no: natural range 0 to 60;
+	signal frame_no: natural range 0 to FRAME_TABLE'high;
 	signal sel_depth: unsigned(25 downto 0);
 	signal light: signed(5 downto 0);
 	signal lh_q: unsigned(19 downto 0);
@@ -326,9 +326,9 @@ begin
 	rel_x <= signed(shift_left(resize(unsigned(spr_data_i(SPR_X_HI downto SPR_X_LO)), 24), 6)) - cam_x;
 	rel_y <= signed(shift_left(resize(unsigned(spr_data_i(SPR_Y_HI downto SPR_Y_LO)), 24), 6)) - cam_y;
 	sum16 <= shift_right(pa + m3, 16);
-	-- Frame numbers past the table (60) fall back to frame 0
+	-- Frame numbers past the art frame table fall back to frame 0
 	frame_no <= to_integer(unsigned(spr_data_i(SPR_FRAME_HI downto SPR_FRAME_LO)))
-		when (unsigned(spr_data_i(SPR_FRAME_HI downto SPR_FRAME_LO)) <= 60) else 0;
+		when (unsigned(spr_data_i(SPR_FRAME_HI downto SPR_FRAME_LO)) <= FRAME_TABLE'high) else 0;
 	sel_depth <= depth(to_integer(sel));
 	-- Light: tile light minus min(15, depth >> 18) (15 once depth >= 2^22)
 	light <= signed(resize(unsigned(spr_data_i(SPR_LIGHT_HI downto SPR_LIGHT_LO)), 6)) - 15

@@ -17,8 +17,8 @@
 --                   ART_BASE + i, nothing outside
 --                 - levels 1 to 3: all 4096 map writes, all 32 actor slots
 --                   (zeros past the count) and the start pose
---                 - missing directory id or bad magic: error_o, no writes,
---                   no done_o
+--                 - missing directory id, bad magic or another data ID:
+--                   error_o, no writes, no done_o
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
 --                 IEEE.math_real, tb_pkg, asset_loader, flash_reader,
@@ -29,6 +29,7 @@
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type;
 --                 captured writes in signals instead of shared variables
+-- Revision 1.02 - Data ID mismatch test
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -465,6 +466,14 @@ begin
 		check(error = '1', "bad magic: error", checks, errors);
 		check((sram_writes = 0) and (dones = 0), "bad magic: no writes, no done", checks, errors);
 		flash_mem.write(FLASH_DATA_BASE + 3, 16#41#); -- Restore the 'A'
+
+		-- Game data built with another bitstream: a different data ID (low byte at 8)
+		save := flash_mem.read(FLASH_DATA_BASE + 8);
+		flash_mem.write(FLASH_DATA_BASE + 8, (save + 1) mod 256);
+		run_job(true, 0);
+		check(error = '1', "other data ID: error", checks, errors);
+		check((sram_writes = 0) and (dones = 0), "other data ID: no writes, no done", checks, errors);
+		flash_mem.write(FLASH_DATA_BASE + 8, save);
 
 		-- And a good load afterwards
 		run_job(false, 2);

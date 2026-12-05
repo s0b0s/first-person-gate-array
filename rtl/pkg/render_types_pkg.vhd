@@ -111,7 +111,7 @@ package render_types_pkg is
 	constant SPR_X_HI: natural := 20;
 	constant SPR_Y_LO: natural := 21; -- 36:21 y, Q6.10
 	constant SPR_Y_HI: natural := 36;
-	constant SPR_FRAME_LO: natural := 37; -- 44:37 art frame 0..60
+	constant SPR_FRAME_LO: natural := 37; -- 44:37 art frame 0..57 (FRAME_TABLE)
 	constant SPR_FRAME_HI: natural := 44;
 	constant SPR_LIGHT_LO: natural := 45; -- 48:45 tile light
 	constant SPR_LIGHT_HI: natural := 48;
@@ -154,7 +154,7 @@ package render_types_pkg is
 	constant HUD_ARMOR_HI: natural := 20;
 	constant HUD_AMMO_LO: natural := 21; -- 28:21
 	constant HUD_AMMO_HI: natural := 28;
-	constant HUD_WEAPON_LO: natural := 29; -- 30:29 1 pistol, 2 shotgun
+	constant HUD_WEAPON_LO: natural := 29; -- 30:29 1 pistol, 2 shotgun, 3 rifle
 	constant HUD_WEAPON_HI: natural := 30;
 	constant HUD_KEYS_LO: natural := 31; -- 32:31 bit 0 blue, bit 1 red
 	constant HUD_KEYS_HI: natural := 32;

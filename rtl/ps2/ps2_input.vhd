@@ -21,7 +21,7 @@
 --                 Timing generics are in us, converted with CLK_HZ.
 --                 Error counts saturate at 255; the mouse timeout byte
 --                 (ms_errors_o 23:16) also counts send errors (no reply
---                 to FF or F4 within 20 ms).
+--                 to a command byte within 20 ms).
 --                 Clock domain: clk_i (system). PS/2 pins asynchronous.
 --
 -- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std,
@@ -31,6 +31,7 @@
 -- Revision:
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
+-- Revision 1.01 - Mouse wheel steps to the snapshot
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------

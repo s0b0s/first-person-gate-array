@@ -7,11 +7,15 @@ Outputs:
     rtl/pkg/palette_pkg.vhd        game palette (power-on palette RAM contents)
     rtl/pkg/render_pkg.vhd         renderer constants, sin and camera-x tables
     rtl/pkg/map_init_pkg.vhd       flat maze tile words (game_top's map BRAM contents)
+    rtl/pkg/game_tables_pkg.vhd    actor state table, monster types, art frame table, DATA_ID
+    rtl/pkg/text_pkg.vhd           the overlay's fixed strings
     rtl/render/wall_rom.vhd        8 wall textures, column-major, 32 KB
     rtl/render/flat_rom.vhd        4 floor/ceiling flats, row-major, 16 KB
     rtl/render/light_rom.vhd       light table, 16 levels x 256 indices, 4 KB
     assets/levels/level<n>.txt     readable pictures of levels 1 to 3
-    build/level<n>.bin             level items for the flash image
+    build/level<n>.bin             level items for the flash image (and level9.bin,
+                                   level10.bin: test maps for tb_game_core)
+    build/art.bin                  sprite art blob (tb_shooter_top preloads it into SRAM)
     sim/golden/divider.txt         divider operands and results (n d q)
     sim/golden/level1_tiles.txt    level 1 tile words, 4096 lines of 6 hex digits (tb_level_loader)
     sim/golden/ray4_*.txt, frame4_<k>.txt   renderer poses, spans and frames (golden4.py)
@@ -37,6 +41,7 @@ import game as game_mod  # noqa: E402
 import export  # noqa: E402
 import actors  # noqa: E402
 import art  # noqa: E402
+import data_id  # noqa: E402
 import frame  # noqa: E402
 import golden2  # noqa: E402
 import overlay  # noqa: E402
@@ -237,7 +242,8 @@ def main():
     export.map_init_pkg(ROOT / "rtl" / "pkg" / "map_init_pkg.vhd", tiles, lv.start)
     export.game_tables_pkg(ROOT / "rtl" / "pkg" / "game_tables_pkg.vhd",
                            [actors.state_word(r) for r in actors.STATES.rows], type_rows(),
-                           actors.FIRE_VEL, game_mod.SOUND_PRIORITY, table, actors.STATES.names)
+                           actors.FIRE_VEL, game_mod.SOUND_PRIORITY, table, actors.STATES.names,
+                           data_id.data_id(blob, [make().binary() for make in level_mod.LEVELS]))
     export.text_pkg(ROOT / "rtl" / "pkg" / "text_pkg.vhd", text_strings())
     # Two ROMs, not one 11-slot ROM on a 16-bit address: Vivado builds the whole 64 K
     # address space of the latter (16 BRAM36 instead of 8 + 3)

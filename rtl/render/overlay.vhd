@@ -48,6 +48,8 @@
 --                 by shift-add (full-design timing)
 -- Revision 1.03 - Plain signals instead of records; one-process state machine;
 --                 PROG entries are 64-bit command words (CMD_* fields)
+-- Revision 1.04 - Rifle message; strings up to 39 characters; weapon frames
+--                 51..57
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -130,7 +132,7 @@ architecture arch of overlay is
 	constant MAP_DIR: natural := COLOR_YELLOW;
 
 	------------------------------------------------------------------
-	-- String ROM: 51 strings, 40 characters each (padded)
+	-- String ROM: STR_COUNT strings, STR_LEN characters each (padded)
 	------------------------------------------------------------------
 	-- Placeholders: a health, b armor, c ammo, d weapon, e level, f kills,
 	-- g total kills, h items, i total items, j secrets, k total secrets,
@@ -486,7 +488,7 @@ architecture arch of overlay is
 	signal str_raw: natural range 0 to 127;
 	signal str_sel: natural range 0 to STR_COUNT - 1; -- String the TEXT command prints
 	signal text_len: natural range 0 to 40;
-	signal wf: natural range 0 to 57; -- Weapon frame
+	signal wf: natural range 0 to FRAME_TABLE'high; -- Weapon frame
 	signal tile_color: natural range 0 to 255;
 	signal key_tile: unsigned(11 downto 0); -- Tile of key slot key, y * 64 + x
 	signal key_on: std_logic; -- Key slot key is on the floor
@@ -559,7 +561,7 @@ begin
 	text_len <= LENS(str_sel);
 
 	-- Guard: a weapon frame number past the table (57) reads frame 51 (the pistol)
-	wf <= wframe when (wframe <= 57) else 51;
+	wf <= wframe when (wframe <= FRAME_TABLE'high) else 51;
 
 	-- Map cell color of the tile word: special 16:14 (1..3 doors, 4 exit), texture 3:0 (0 open)
 	tile_color <= MAP_OPEN when (unsigned(map_data_i(3 downto 0)) = 0) else

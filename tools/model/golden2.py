@@ -2,13 +2,14 @@
 
 Plain text, one record per line, decimal numbers separated by spaces unless noted.
 
-game2_trace.txt   one line per frame of a scripted session (title, briefing, level 1 play):
+game2_trace.txt   eight lines per frame of the game session (title, briefing, level 1 play):
     F <frame> <snapshot hex>
     S <state words...>                       game.state_words() after the step
     R <crc hex>                              game.state_crc() after the step
-    P <n> then n x (idx x y frame light flags)        sprite table after the step
+    P <n> then n x (idx x y frame light flags floor)  sprite table after the step
     N <n> then n x (id vol pan priority)               sound commands of the step
-    H <hud values in HUD_KEYS order>
+    H <hud values in HUD_KEYS order> <tint>
+    X <light offsets of the four light types> <animation frame>
     I <n spans> n x (idx x0 x1 z) then 7 wall z at the shotgun columns  (the inputs of the
       NEXT frame's step: the render of this frame)
 sprite_cases.txt  per case: C <k>, then K cam_x cam_y angle eye, then P sprite table, then
@@ -60,7 +61,9 @@ def autopilot(g, waypoints, state, spans):
         target = angle_to(a.x / 1024 - px, a.y / 1024 - py)
         diff = ((target - g.angle + 512) & 1023) - 512
         on_target = any(x0 <= 160 <= x1 for _, x0, x1, _ in spans)
-        return S(turn=max(-24, min(24, diff)), fire=on_target and abs(diff) < 40)
+        # Pistol and shotgun need a new press per shot: release on every other frame
+        pull = g.player.weapon == 3 or not g.prev_fire
+        return S(turn=max(-24, min(24, diff)), fire=on_target and abs(diff) < 40 and pull)
     k = state.get("wp", 0)
     if k >= len(waypoints):
         return S()
@@ -98,17 +101,12 @@ LEVEL1_ROUTE = [(15.6, 8.5, "use"), (22.0, 8.5, None), (31.0, 8.5, None), (33.5,
                 (58.5, 30.5, None), (59.5, 32.5, None), (60.6, 32.5, "use")]
 
 
-def write_trace(path, frames, assets, route=None, faces=None, levels=None, script=None):
-    """Runs the autopilot session, writes the trace, returns the per-frame records.
-    faces: waypoint index -> direction ("e", "s", "w", "n") a "use" point faces (default
-    "e"); levels: the Game's level list (the heights session plays level 3 as level 1);
-    script: (frames, Snapshot) pairs played instead of the autopilot (frames is then their
-    total). Defaults: the level-1 route of the game session."""
+def play_session(frames, assets, route=None, faces=None, levels=None, script=None):
+    """Plays a session frame by frame (the arguments as in write_trace) and yields
+    (k, game, snapshot, image, spans, zwall) after each frame's step and render."""
     if script is not None:
         scripted = [snap for n, snap in script for _ in range(n)]
         frames = len(scripted)
-    lines = []
-    records = []
     g = G.Game(levels=levels)
     spans, zwall = [], [0xFFFF] * 320
     state = {}
@@ -120,6 +118,18 @@ def write_trace(path, frames, assets, route=None, faces=None, levels=None, scrip
         s = scripted[k] if script is not None else autopilot(g, route, state, spans)
         g.step(s, spans, zwall)
         image, spans, zwall = frame.render_game_frame(g, assets)
+        yield k, g, s, image, spans, zwall
+
+
+def write_trace(path, frames, assets, route=None, faces=None, levels=None, script=None):
+    """Runs the autopilot session, writes the trace, returns the per-frame records.
+    faces: waypoint index -> direction ("e", "s", "w", "n") a "use" point faces (default
+    "e"); levels: the Game's level list (the heights session plays level 3 as level 1);
+    script: (frames, Snapshot) pairs played instead of the autopilot (frames is then their
+    total). Defaults: the level-1 route of the game session."""
+    lines = []
+    records = []
+    for k, g, s, image, spans, zwall in play_session(frames, assets, route, faces, levels, script):
         lines.append("F %d %010X" % (k, s.pack()))
         lines.append("S " + " ".join(str(v) for v in g.state_words()))
         lines.append("R %08X" % g.state_crc())

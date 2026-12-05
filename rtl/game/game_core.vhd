@@ -26,7 +26,8 @@
 --                     4 CORE_PICK  item pickups in actor order; CORE_SPEC
 --                                  secret and toxic floor
 --                     5 CORE_USE   door, locked door or exit switch ahead
---                     6 CORE_WPN   weapon select, cooldown, fire; CORE_HS_*
+--                     6 CORE_WPN   weapon select, cooldown, fire (pistol and
+--                                  shotgun on a new press, rifle while held); CORE_HS_*
 --                                  hitscan against last frame's spans;
 --                                  after a shot CORE_AL_* (Game.alert):
 --                                  flood fill from the player's cell over
@@ -93,6 +94,7 @@
 -- Revision 3.00 - Sound alerts (S_AL_* flood fill), ambush flag (bit
 --                 63)
 -- Revision 3.10 - Plain signals instead of records; one-process state machine
+-- Revision 3.20 - Rifle (weapon 3, item kind 8); next / previous weapon
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -405,6 +407,8 @@ architecture arch of game_core is
 	signal flow: unsigned(2 downto 0) := FL_TITLE;
 	signal level: unsigned(1 downto 0) := "01";
 	signal prev_fire: std_logic := '0';
+	signal fire_edge: std_logic := '0'; -- Fire pressed this frame (set in CORE_STEP)
+	signal trigger: std_logic; -- Fire request: held for the rifle, the press edge otherwise
 	signal debug: std_logic := '0';
 	-- Player, and its copy at the level start (saved_*, DEAD restart)
 	signal pl_health: unsigned(7 downto 0) := to_unsigned(100, 8);
@@ -412,7 +416,7 @@ architecture arch of game_core is
 	signal pl_bullets: unsigned(7 downto 0) := to_unsigned(50, 8);
 	signal pl_shells: unsigned(5 downto 0) := (others => '0');
 	signal pl_weapons: unsigned(2 downto 0) := "001"; -- Bit 0 pistol, 1 shotgun, 2 rifle
-	signal pl_weapon: unsigned(1 downto 0) := "01"; -- 1 pistol, 2 shotgun
+	signal pl_weapon: unsigned(1 downto 0) := "01"; -- 1 pistol, 2 shotgun, 3 rifle
 	signal saved_health: unsigned(7 downto 0) := to_unsigned(100, 8);
 	signal saved_armor: unsigned(7 downto 0) := (others => '0');
 	signal saved_bullets: unsigned(7 downto 0) := to_unsigned(50, 8);
@@ -962,6 +966,8 @@ begin
 	-- random() is the new state's low byte
 	lfsr_n <= lfsr(14 downto 0) & (lfsr(15) xor lfsr(14) xor lfsr(12) xor lfsr(3));
 	go <= snap(SNAP_USE) or (snap(SNAP_FIRE) and not prev_fire);
+	-- Pistol and shotgun fire once per press; the rifle fires while the button is held
+	trigger <= snap(SNAP_FIRE) when (wpn_next = 3) else fire_edge;
 	eye_t <= to_unsigned(16, 7) when (snap(SNAP_DUCK) = '1') else to_unsigned(32, 7);
 	peek_t <= to_signed(16, 6) when ((snap(SNAP_PEEK_R) = '1') and (snap(SNAP_PEEK_L) = '0')) else
 		to_signed(-16, 6) when ((snap(SNAP_PEEK_R) = '0') and (snap(SNAP_PEEK_L) = '1')) else
@@ -1033,7 +1039,7 @@ begin
 		end loop;
 	end process;
 	-- Item kinds 0, 1 health, 2 armor, 3 bullets, 4 shells: taken only below
-	-- the cap; 5 shotgun, 6 and 7 keys: always
+	-- the cap; 5 shotgun, 6 and 7 keys, 8 rifle: always
 	took <= '1' when ((((q_kind = 0) or (q_kind = 1)) and (pl_health < 100)) or ((q_kind = 2) and (pl_armor < 100)) or
 		((q_kind = 3) and (pl_bullets < 200)) or ((q_kind = 4) and (pl_shells < 50)) or (q_kind >= 5)) else '0';
 	da_hp <= signed(resize(q_health, 13)) - signed(resize(hdmg, 13)); -- Signed: overkill goes below 0
@@ -1147,6 +1153,7 @@ begin
 			flow <= FL_TITLE;
 			level <= "01";
 			prev_fire <= '0';
+			fire_edge <= '0';
 			debug <= '0';
 			pl_health <= to_unsigned(100, 8);
 			pl_armor <= (others => '0');
@@ -1461,6 +1468,7 @@ begin
 				when CORE_STEP =>
 					sq_n <= (others => '0');
 					prev_fire <= snap(SNAP_FIRE);
+					fire_edge <= snap(SNAP_FIRE) and not prev_fire;
 					if (snap(SNAP_DEBUG) = '1') then
 						debug <= not debug;
 					end if;
@@ -1953,7 +1961,7 @@ begin
 					snd_act <= '0';
 					snd_ret <= CORE_HS_COL;
 					-- Fire when the cooldown is 0 after this frame's count
-					if ((snap(SNAP_FIRE) = '1') and (cooldown <= 1)) then
+					if ((trigger = '1') and (cooldown <= 1)) then
 						if ((wpn_next = 1) and (pl_bullets > 0)) then
 							pl_bullets <= pl_bullets - 1;
 							cooldown <= to_unsigned(14, 6);
