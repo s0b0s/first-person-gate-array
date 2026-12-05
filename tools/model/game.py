@@ -41,7 +41,7 @@ PEEK = 16
 # headroom, and fall FALL_ACC faster each frame up to FALL_MAX. Inactive on flat levels.
 STEP_MAX, PLAYER_H, ACTOR_H = 24, 40, 40
 FALL_ACC, FALL_MAX = 2, 16
-COOLDOWN = {1: 14, 2: 40}
+COOLDOWN = {1: 14, 2: 40, 3: 10}   # frames between shots (rifle: 6 a second)
 SHOTGUN_COLS = [160 + 8 * k for k in range(-3, 4)]
 MAX_HEALTH, MAX_ARMOR, MAX_BULLETS, MAX_SHELLS = 100, 200, 200, 50
 MSG_TIME = 120
@@ -51,8 +51,9 @@ SOUND_PRIORITY = [5, 6, 3, 3, 4, 7, 6, 9, 5, 5, 5, 6, 5, 4, 6, 7, 3, 8]
 
 # Messages (string ids in overlay.py)
 M_NONE, M_HEALTH, M_MEDIKIT, M_ARMOR, M_BULLETS, M_SHELLS, M_SHOTGUN, M_KEY1, M_KEY2, \
-    M_NEED1, M_NEED2, M_SECRET = range(12)
-ITEM_MSG = [M_HEALTH, M_MEDIKIT, M_ARMOR, M_BULLETS, M_SHELLS, M_SHOTGUN, M_KEY1, M_KEY2]
+    M_NEED1, M_NEED2, M_SECRET, M_RIFLE = range(13)
+ITEM_MSG = [M_HEALTH, M_MEDIKIT, M_ARMOR, M_BULLETS, M_SHELLS, M_SHOTGUN, M_KEY1, M_KEY2,
+            M_RIFLE]
 
 
 def sext(v, bits):
@@ -64,15 +65,26 @@ def sign(v):
     return (v > 0) - (v < 0)
 
 
+def cycle_weapon(cur, owned, step):
+    """The next owned weapon after cur (step 1) or before it (step -1), wrapping 1, 2, 3;
+    cur when no other weapon is owned."""
+    w = cur
+    for _ in range(2):
+        w = w % 3 + 1 if step > 0 else (w + 1) % 3 + 1
+        if (owned >> (w - 1)) & 1:
+            return w
+    return cur
+
+
 class Snapshot:
     """The 40-bit per-frame input snapshot (bit positions SNAP_* in game_pkg)."""
 
     def __init__(self, turn=0, move=0, strafe=0, run=False, fire=False, use=False, duck=False,
                  peek_l=False, peek_r=False, wsel=0, wcycle=False, automap=False, menu=False,
-                 debug=False):
+                 debug=False, wprev=False):
         self.turn, self.move, self.strafe, self.run, self.fire, self.use = turn, move, strafe, run, fire, use
         self.duck, self.peek_l, self.peek_r, self.wsel, self.wcycle = duck, peek_l, peek_r, wsel, wcycle
-        self.automap, self.menu, self.debug = automap, menu, debug
+        self.automap, self.menu, self.debug, self.wprev = automap, menu, debug, wprev
 
     def pack(self):
         w = self.turn & 0xFFF
@@ -83,6 +95,7 @@ class Snapshot:
             w |= int(b) << (16 + i)
         w |= (self.wsel & 3) << 22
         w |= int(self.wcycle) << 24 | int(self.automap) << 25 | int(self.menu) << 26 | int(self.debug) << 27
+        w |= int(self.wprev) << 28
         return w
 
     @staticmethod
@@ -90,7 +103,7 @@ class Snapshot:
         return Snapshot(sext(w, 12), sext(w >> 12, 2), sext(w >> 14, 2), bool(w >> 16 & 1),
                         bool(w >> 17 & 1), bool(w >> 18 & 1), bool(w >> 19 & 1), bool(w >> 20 & 1),
                         bool(w >> 21 & 1), (w >> 22) & 3, bool(w >> 24 & 1), bool(w >> 25 & 1),
-                        bool(w >> 26 & 1), bool(w >> 27 & 1))
+                        bool(w >> 26 & 1), bool(w >> 27 & 1), bool(w >> 28 & 1))
 
 
 class Door:
@@ -117,7 +130,7 @@ class Actor:
 class Player:
     def __init__(self):
         self.health, self.armor, self.bullets, self.shells = 100, 0, 50, 0
-        self.weapons = 1      # bit 0 pistol, bit 1 shotgun
+        self.weapons = 1      # bit 0 pistol, bit 1 shotgun, bit 2 rifle
         self.weapon = 1
 
     def copy(self):
@@ -543,8 +556,8 @@ class Game:
         p = self.player
         if s.wsel and (p.weapons >> (s.wsel - 1)) & 1:
             p.weapon = s.wsel
-        elif s.wcycle:
-            p.weapon = 2 if (p.weapon == 1 and p.weapons & 2) else 1
+        elif s.wcycle or s.wprev:
+            p.weapon = cycle_weapon(p.weapon, p.weapons, 1 if s.wcycle else -1)
         if self.cooldown > 0:
             self.cooldown -= 1
         if self.flash > 0:
@@ -562,6 +575,11 @@ class Game:
                 self.sound(A.S_SHOTGUN, None)
                 for col in SHOTGUN_COLS:
                     self.hitscan(col, spans, zwall, 5 * (1 + (self.random() & 3)))
+            elif p.weapon == 3 and p.bullets > 0:
+                p.bullets -= 1
+                self.cooldown, self.flash = COOLDOWN[3], 4
+                self.sound(A.S_PISTOL, None)
+                self.hitscan(160, spans, zwall, 5 * (1 + (self.random() & 3)))
                 self.alert()
 
     def alert(self):
@@ -593,6 +611,8 @@ class Game:
         import art
         if self.player.weapon == 1:
             return art.WEAPON_BASE + (1 if self.flash > 0 else 0)
+        if self.player.weapon == 3:
+            return art.WEAPON_BASE + (6 if self.flash > 0 else 5)
         if self.cooldown > 36:
             return art.WEAPON_BASE + 3
         if self.cooldown > 16:
@@ -624,6 +644,10 @@ class Game:
             p.weapons |= 2
             p.weapon = 2
             p.shells = min(MAX_SHELLS, p.shells + 8)
+        elif kind == A.I_RIFLE:
+            p.weapons |= 4
+            p.weapon = 3
+            p.bullets = min(MAX_BULLETS, p.bullets + 20)
         elif kind == A.I_KEY1:
             self.keys |= 1
         elif kind == A.I_KEY2:
@@ -633,7 +657,7 @@ class Game:
             self.items += 1
             self.pickup_flash = 6
             self.message(ITEM_MSG[kind])
-            self.sound(A.S_WEAPON if kind == A.I_SHOTGUN else A.S_ITEM, None)
+            self.sound(A.S_WEAPON if kind in (A.I_SHOTGUN, A.I_RIFLE) else A.S_ITEM, None)
 
     def specials(self):
         cx, cy = self.px >> 16, self.py >> 16
@@ -837,7 +861,7 @@ class Game:
         p = self.player
         return {
             "flow": self.flow, "level": self.level, "health": p.health, "armor": p.armor,
-            "ammo": p.bullets if p.weapon == 1 else p.shells, "weapon": p.weapon,
+            "ammo": p.shells if p.weapon == 2 else p.bullets, "weapon": p.weapon,
             "keys": self.keys, "wframe": self.weapon_frame(),
             "bob": BOB[(self.phase >> 2) & 7] if self.flow == PLAYING else 0,
             "msg": self.msg, "kills": self.kills, "total_kills": self.total_kills,

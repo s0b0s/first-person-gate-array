@@ -498,7 +498,7 @@ architecture arch of shooter_top is
 			RX_TIMEOUT_US: natural := 2_000;
 			TX_INHIBIT_US: natural := 150;
 			TX_TIMEOUT_US: natural := 20_000;
-			MOUSE_STARTUP_US: natural := 500_000;
+			MOUSE_STARTUP_US: natural := 1_500_000;
 			MOUSE_RESP_US: natural := 1_000_000;
 			PACKET_GAP_US: natural := 3_000;
 			MOUSE_SHIFT: natural := 1;

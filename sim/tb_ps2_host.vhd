@@ -80,6 +80,7 @@ architecture arch of tb_ps2_host is
 			send_byte_i: in std_logic_vector(7 downto 0);
 			send_mode_i: in natural;
 			silent_i: in boolean;
+			wheel_i: in boolean;
 			sent_o: out natural;
 			rx_byte_o: out std_logic_vector(7 downto 0);
 			rx_count_o: out natural;
@@ -159,6 +160,7 @@ begin
 			send_byte_i => dev_byte,
 			send_mode_i => dev_mode,
 			silent_i => dev_silent,
+			wheel_i => false,
 			sent_o => dev_sent,
 			rx_byte_o => dev_rx_byte,
 			rx_count_o => dev_rx_count,

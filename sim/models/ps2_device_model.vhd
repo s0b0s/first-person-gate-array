@@ -22,13 +22,16 @@
 --                 results in rx_byte_o, rx_count_o, rx_parity_errors_o.
 --                 silent_i ignores requests (tests the 20 ms timeout).
 --                 MOUSE = true: FA to every byte; after FF, BAT_DELAY then
---                 AA 00.
+--                 AA 00; after F2 (read ID) the ID, 03 with wheel_i (a
+--                 wheel mouse, whatever rates were set before), else 00.
+--                 The testbench sends the movement packets itself.
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164
 --
 -- Revision:
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
+-- Revision 1.01 - Read ID answers 03 for a wheel mouse
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -50,6 +53,7 @@ entity ps2_device_model is
 		send_byte_i: in std_logic_vector(7 downto 0);
 		send_mode_i: in natural; -- 0 good, 1 bad parity, 2 bad stop, 3 truncated
 		silent_i: in boolean; -- Ignore host requests
+		wheel_i: in boolean; -- Mouse: answer read ID with 03 (wheel)
 		sent_o: out natural; -- Bytes sent so far
 		rx_byte_o: out std_logic_vector(7 downto 0); -- Last byte from the host
 		rx_count_o: out natural; -- Bytes received from the host
@@ -177,6 +181,12 @@ begin
 								wait for BAT_DELAY;
 								send_byte(x"AA", 0);
 								send_byte(x"00", 0);
+							elsif (b = x"F2") then
+								if (wheel_i) then
+									send_byte(x"03", 0);
+								else
+									send_byte(x"00", 0);
+								end if;
 							end if;
 						end if;
 					end if;

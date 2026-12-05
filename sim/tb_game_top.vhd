@@ -138,6 +138,7 @@ architecture arch of tb_game_top is
 			send_byte_i: in std_logic_vector(7 downto 0);
 			send_mode_i: in natural;
 			silent_i: in boolean;
+			wheel_i: in boolean;
 			sent_o: out natural;
 			rx_byte_o: out std_logic_vector(7 downto 0);
 			rx_count_o: out natural;
@@ -323,6 +324,7 @@ begin
 			send_byte_i => kb_byte,
 			send_mode_i => 0,
 			silent_i => false,
+			wheel_i => false,
 			sent_o => kb_sent,
 			rx_byte_o => kb_rx_byte,
 			rx_count_o => kb_rx_count,
@@ -340,6 +342,7 @@ begin
 			send_byte_i => x"00",
 			send_mode_i => 0,
 			silent_i => false,
+			wheel_i => false,
 			sent_o => ms_sent,
 			rx_byte_o => ms_rx_byte,
 			rx_count_o => ms_rx_count,

@@ -31,7 +31,7 @@ def sprite_at(cam_x, cam_y, angle, dist, side, rnd, idx):
     wy = cam_y + ((dist * sn + side * cs) >> 16)
     sx = max(0, min(65535, wx >> 6))
     sy = max(0, min(65535, wy >> 6))
-    frame = rnd.randrange(61)
+    frame = rnd.randrange(art.WEAPON_BASE + len(art.WEAPON_FRAMES))   # any art frame
     light = rnd.randrange(16)
     flags = rnd.randrange(4)
     return (idx, sx, sy, frame, light, flags, 0)

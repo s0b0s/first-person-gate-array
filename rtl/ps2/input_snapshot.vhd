@@ -22,9 +22,12 @@
 --                 edges (pressed since the previous frame start): use
 --                 Space, weapon_sel 1/2/3 (lowest wins), weapon_cycle
 --                 right button, automap Tab, menu Esc, debug F1.
---                 Bits 39:28 zero.
---                 take_o is frame_start_i: the mouse driver shows its sum
---                 on mouse_dx_i that cycle and clears it at that edge.
+--                 Wheel: turned toward the user since the previous frame
+--                 start = weapon_cycle (next weapon), away = weapon_prev.
+--                 Bits 39:29 zero.
+--                 take_o is frame_start_i: the mouse driver shows its sums
+--                 on mouse_dx_i / mouse_dz_i that cycle and clears them at
+--                 that edge.
 --                 Inputs are registered at frame_start_i and the snapshot
 --                 latched one cycle later, keeping the mouse sum and the
 --                 turn arithmetic in separate cycles (together they
@@ -38,6 +41,7 @@
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Registered inputs before the turn arithmetic
+-- Revision 1.02 - Mouse wheel: next / previous weapon
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -58,6 +62,7 @@ entity input_snapshot is
 		keys_i: in std_logic_vector(KEYS_N - 1 downto 0); -- Held keys
 		buttons_i: in std_logic_vector(2 downto 0); -- Mouse buttons
 		mouse_dx_i: in std_logic_vector(15 downto 0); -- Motion since the last take
+		mouse_dz_i: in std_logic_vector(15 downto 0); -- Wheel steps since the last take
 		take_o: out std_logic; -- Pulse to the mouse driver: clear its sum
 		snapshot_o: out std_logic_vector(SNAP_BITS - 1 downto 0); -- Last snapshot
 		valid_o: out std_logic -- Pulse: new snapshot on snapshot_o
@@ -69,6 +74,7 @@ architecture arch of input_snapshot is
 	signal snapshot_next: std_logic_vector(SNAP_BITS - 1 downto 0);
 	-- Pipeline stage 1: inputs sampled at frame_start_i
 	signal dx_q: std_logic_vector(15 downto 0) := (others => '0');
+	signal dz_q: signed(15 downto 0) := (others => '0');
 	signal keys_q: std_logic_vector(KEYS_N - 1 downto 0) := (others => '0');
 	signal keys_prev_q: std_logic_vector(KEYS_N - 1 downto 0) := (others => '0');
 	signal buttons_q: std_logic_vector(2 downto 0) := (others => '0');
@@ -88,7 +94,7 @@ architecture arch of input_snapshot is
 	end function;
 begin
 	-- Pipeline stage 2: the snapshot from the registered inputs
-	process(keys_q, keys_prev_q, buttons_q, dx_q, right_prev_q)
+	process(keys_q, keys_prev_q, buttons_q, dx_q, dz_q, right_prev_q)
 		variable turn: signed(17 downto 0);
 		variable k: std_logic_vector(KEYS_N - 1 downto 0);
 		variable pressed: std_logic_vector(KEYS_N - 1 downto 0);
@@ -130,7 +136,12 @@ begin
 		elsif (pressed(KEY_3) = '1') then
 			s(SNAP_WSEL_HI downto SNAP_WSEL_LO) := "11";
 		end if;
-		s(SNAP_WCYCLE) := buttons_q(BTN_RIGHT) and (not right_prev_q);
+		if (((buttons_q(BTN_RIGHT) = '1') and (right_prev_q = '0')) or (dz_q > 0)) then
+			s(SNAP_WCYCLE) := '1';
+		end if;
+		if (dz_q < 0) then
+			s(SNAP_WPREV) := '1';
+		end if;
 		s(SNAP_AUTOMAP) := pressed(KEY_TAB);
 		s(SNAP_MENU) := pressed(KEY_ESC);
 		s(SNAP_DEBUG) := pressed(KEY_F1);
@@ -141,6 +152,7 @@ begin
 	begin
 		if (rst_i = '1') then
 			dx_q <= (others => '0');
+			dz_q <= (others => '0');
 			keys_q <= (others => '0');
 			keys_prev_q <= (others => '0');
 			buttons_q <= (others => '0');
@@ -153,6 +165,7 @@ begin
 			valid <= stage1;
 			if (frame_start_i = '1') then
 				dx_q <= mouse_dx_i;
+				dz_q <= signed(mouse_dz_i);
 				keys_q <= keys_i;
 				keys_prev_q <= keys_q; -- Keys at the previous frame start
 				buttons_q <= buttons_i;

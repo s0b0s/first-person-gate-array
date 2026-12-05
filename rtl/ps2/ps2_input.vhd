@@ -47,7 +47,7 @@ entity ps2_input is
 		RX_TIMEOUT_US: natural := 2_000; -- Abandon a partial frame
 		TX_INHIBIT_US: natural := 150; -- Clock held low before a command
 		TX_TIMEOUT_US: natural := 20_000; -- Whole command exchange limit
-		MOUSE_STARTUP_US: natural := 500_000; -- Delay before the first FF
+		MOUSE_STARTUP_US: natural := 1_500_000; -- Delay before the first FF (unless the mouse's AA 00 comes first)
 		MOUSE_RESP_US: natural := 1_000_000; -- Wait for each start-up reply
 		PACKET_GAP_US: natural := 3_000; -- Silence that starts a new packet
 		MOUSE_SHIFT: natural := 1; -- Turn = mouse dx / 2^MOUSE_SHIFT
@@ -122,7 +122,7 @@ architecture arch of ps2_input is
 	end component;
 	component ps2_mouse is
 		generic(
-			STARTUP_CYCLES: positive := 50_000_000;
+			STARTUP_CYCLES: positive := 150_000_000;
 			RESP_TIMEOUT_CYCLES: positive := 100_000_000;
 			PACKET_GAP_CYCLES: positive := 300_000
 		);
@@ -140,6 +140,8 @@ architecture arch of ps2_input is
 			take_i: in std_logic;
 			dx_o: out std_logic_vector(15 downto 0);
 			dy_o: out std_logic_vector(15 downto 0);
+			dz_o: out std_logic_vector(15 downto 0);
+			wheel_o: out std_logic;
 			buttons_o: out std_logic_vector(2 downto 0);
 			x_total_o: out std_logic_vector(15 downto 0);
 			y_total_o: out std_logic_vector(15 downto 0);
@@ -159,6 +161,7 @@ architecture arch of ps2_input is
 			keys_i: in std_logic_vector(KEYS_N - 1 downto 0);
 			buttons_i: in std_logic_vector(2 downto 0);
 			mouse_dx_i: in std_logic_vector(15 downto 0);
+			mouse_dz_i: in std_logic_vector(15 downto 0);
 			take_o: out std_logic;
 			snapshot_o: out std_logic_vector(SNAP_BITS - 1 downto 0);
 			valid_o: out std_logic
@@ -195,6 +198,7 @@ architecture arch of ps2_input is
 	signal buttons: std_logic_vector(2 downto 0);
 	signal take: std_logic;
 	signal mouse_dx: std_logic_vector(15 downto 0);
+	signal mouse_dz: std_logic_vector(15 downto 0); -- Wheel steps since the last take
 	signal kb_hist, ms_hist: std_logic_vector(127 downto 0) := (others => '0');
 	signal kb_cnt, ms_cnt: count3_t := (others => (others => '0'));
 begin
@@ -284,6 +288,8 @@ begin
 			take_i => take,
 			dx_o => mouse_dx,
 			dy_o => open,
+			dz_o => mouse_dz,
+			wheel_o => open,
 			buttons_o => buttons,
 			x_total_o => mouse_x_total_o,
 			y_total_o => mouse_y_total_o,
@@ -303,6 +309,7 @@ begin
 			keys_i => keys,
 			buttons_i => buttons,
 			mouse_dx_i => mouse_dx,
+			mouse_dz_i => mouse_dz,
 			take_o => take,
 			snapshot_o => snapshot_o,
 			valid_o => snapshot_valid_o

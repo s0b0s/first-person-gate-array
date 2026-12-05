@@ -33,6 +33,7 @@ package text_pkg is
 	constant MSG_9: string := "YOU NEED THE BLUE KEY";
 	constant MSG_10: string := "YOU NEED THE RED KEY";
 	constant MSG_11: string := "A SECRET IS REVEALED";
+	constant MSG_12: string := "YOU GOT THE RIFLE";
 	constant BRIEF_1_0: string := "THE BASE HAS GONE QUIET.";
 	constant BRIEF_1_1: string := "SOLDIERS HOLD THE HALLS.";
 	constant BRIEF_1_2: string := "FIND THE EXIT SWITCH";

@@ -109,6 +109,7 @@ package game_pkg is
 	constant SNAP_AUTOMAP: natural := 25;
 	constant SNAP_MENU: natural := 26;
 	constant SNAP_DEBUG: natural := 27;
+	constant SNAP_WPREV: natural := 28; -- Previous weapon (mouse wheel up)
 
 	------------------------------------------------------------------
 	-- Tile word (24 bits, map BRAM)

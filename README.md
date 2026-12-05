@@ -7,7 +7,8 @@ keyboard and mouse interface and sound are all state machines and memories writt
 ## What the game is
 
 Walk through a textured 3D maze, open doors, collect keys, health, ammo and weapons, and fight
-monsters that see you, chase you and shoot back. Three levels, the last ending with a boss.
+monsters that see you, chase you and shoot back with a pistol, a shotgun and an automatic
+rifle. Three levels, the last ending with a boss.
 Each level has floor and ceiling heights, steps, ramps and pits, flickering and glowing
 lights, outdoor areas with a sky, and animated slime walls. Gunfire wakes monsters in nearby
 rooms, except those lying in ambush.
@@ -55,7 +56,7 @@ about 3 to 6 ms of the 16.8 ms frame (the 25 MHz pixel clock gives 59.5 Hz).
 | Run | Shift |
 | Duck | Hold C |
 | Peek left / right | Hold Q / E |
-| Weapons | 1, 2, or right click to cycle |
+| Weapons | 1 pistol, 2 shotgun, 3 rifle; right click or the wheel cycles |
 | Automap | Tab |
 | Pause | Esc |
 

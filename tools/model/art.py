@@ -1,12 +1,12 @@
 """Procedural sprite art (original): monsters, items, fireballs and first-person weapons.
 
-Index 255 is transparent. 61 frames, 197,632 bytes:
+Index 255 is transparent. 58 frames, 197,632 bytes:
 
     0..37   monsters, 64 x 64: Grunt 0..8, Fiend 9..17, Brute 18..26, Boss 27..37
             per type: 0 stand, 1 walk A, 2 walk B, 3 attack, 4 pain, 5..7 dying, 8 corpse
             (the Boss adds 9 walk C and 10 second attack)
-    38..54  items and effects, 32 x 32 (see ITEM_FRAMES)
-    55..60  first-person weapons, 64 x 64 (see WEAPON_FRAMES)
+    38..50  items and effects, 32 x 32 (see ITEM_FRAMES; an item of kind k is frame 38 + k)
+    51..57  first-person weapons, 64 x 64 (see WEAPON_FRAMES)
 
 In SRAM (copied from flash at boot to ART_BASE = 0x40000) frames are packed column-major
 (texel (u, v) at offset + u * height + v), so a sprite column is consecutive bytes.
@@ -23,13 +23,13 @@ GRAY, BROWN, TAN, RED, ORANGE, YELLOW, GREEN, OLIVE, TEAL, BLUE, PURPLE, FLESH, 
     STEEL, STONE = range(1, 16)
 
 ITEM_FRAMES = ["health", "medikit", "armor", "bullets", "shells", "shotgun", "key1", "key2",
-               "fireball_a", "fireball_b", "explosion_a", "explosion_b", "rockets",
-               "launcher", "rocket", "barrel", "lamp"]
-WEAPON_FRAMES = ["pistol", "pistol_fire", "shotgun", "shotgun_fire", "shotgun_pump", "launcher"]
+               "rifle", "fireball_a", "fireball_b", "explosion_a", "explosion_b"]
+WEAPON_FRAMES = ["pistol", "pistol_fire", "shotgun", "shotgun_fire", "shotgun_pump", "rifle",
+                 "rifle_fire"]
 
 MONSTER_BASE = {"grunt": 0, "fiend": 9, "brute": 18, "boss": 27}
 ITEM_BASE = 38
-WEAPON_BASE = 55
+WEAPON_BASE = 51
 ART_BASE = 0x40000
 
 
@@ -179,23 +179,13 @@ def item_frame(name):
         c.ellipse(16, 16, r, r, RED, 12)
         c.ellipse(16, 16, r - 5, r - 5, ORANGE, 14)
         c.ellipse(16, 16, 3, 3, YELLOW, 15)
-    elif name == "rockets":
-        c.rect(8, 14, 13, 31, STEEL, 11)
-        c.rect(18, 14, 23, 31, STEEL, 11)
-        c.rect(8, 10, 13, 14, RED, 12)
-        c.rect(18, 10, 23, 14, RED, 12)
-    elif name == "launcher":
-        c.rect(1, 22, 30, 28, OLIVE, 9)
-        c.rect(10, 28, 14, 31, BROWN, 8)
-    elif name == "rocket":
-        c.ellipse(16, 16, 6, 6, STEEL, 12)
-        c.ellipse(16, 16, 3, 3, ORANGE, 15)
-    elif name == "barrel":
-        c.rect(8, 8, 23, 31, GREEN, 9)
-        c.rect(8, 8, 23, 10, GRAY, 10)
-    elif name == "lamp":
-        c.rect(15, 10, 16, 31, STEEL, 8)
-        c.ellipse(16, 8, 6, 6, YELLOW, 15)
+    elif name == "rifle":
+        # Lying on its side, muzzle left: barrel, receiver with carry handle, magazine, stock
+        c.rect(1, 23, 12, 24, STEEL, 7)
+        c.rect(9, 21, 22, 26, STEEL, 9)
+        c.rect(12, 19, 19, 20, STEEL, 8)
+        c.rect(15, 26, 17, 31, STEEL, 6)
+        c.rect(22, 22, 30, 27, STEEL, 5)
     return c
 
 
@@ -218,19 +208,27 @@ def weapon_frame(name):
         if name == "shotgun_fire":
             c.ellipse(32, 15, 12, 10, YELLOW, 15)
             c.ellipse(32, 15, 6, 5, ORANGE, 15)
-    elif name == "launcher":
-        c.rect(20, 20, 43, 63, OLIVE, 9)
-        c.ellipse(32, 22, 9, 6, GRAY, 4)
-        c.limb(12, 63, 22, 50, 10, FLESH, 10)
+    elif name.startswith("rifle"):
+        # Seen from behind: long thin barrel, handguard, receiver with carry handle, two hands
+        c.rect(30, 4, 33, 26, STEEL, 7)
+        c.rect(29, 2, 34, 5, STEEL, 9)
+        c.rect(27, 24, 36, 42, STEEL, 8)
+        c.rect(26, 40, 37, 63, STEEL, 9)
+        c.rect(29, 36, 34, 40, STEEL, 12)
+        c.limb(16, 63, 27, 38, 9, FLESH, 10)
+        c.limb(48, 63, 38, 54, 9, FLESH, 9)
+        if name == "rifle_fire":
+            c.ellipse(32, 4, 7, 5, YELLOW, 15)
+            c.ellipse(32, 4, 3, 2, ORANGE, 15)
     return c
 
 
 def all_frames():
-    """List of (canvas, kind) for the 61 frames in frame-id order."""
+    """List of (canvas, kind) for the 58 frames in frame-id order."""
     frames = [(c, "monster") for c in monster_frames()]
     frames += [(item_frame(n), "item") for n in ITEM_FRAMES]
     frames += [(weapon_frame(n), "weapon") for n in WEAPON_FRAMES]
-    assert len(frames) == 61
+    assert len(frames) == 58
     return frames
 
 

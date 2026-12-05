@@ -76,7 +76,18 @@ def autopilot(g, waypoints, state, spans):
     target = angle_to(dx, dy)
     diff = ((target - g.angle + 512) & 1023) - 512
     turn = max(-32, min(32, diff))
-    return S(turn=turn, move=1 if abs(diff) < 96 else 0, run=abs(dx) + abs(dy) > 2)
+    # On the way to the second waypoint, try the weapon changes once, 8 frames apart
+    t, extra = state.get("wt", 0), {}
+    if k == 1 and t < 8 * len(WEAPON_TEST):
+        state["wt"] = t + 1
+        if t % 8 == 0:
+            extra = WEAPON_TEST[t // 8]
+    return S(turn=turn, move=1 if abs(diff) < 96 else 0, run=abs(dx) + abs(dy) > 2, **extra)
+
+
+# Previous, next, key 1, next, key 3: with the pistol and the rifle (level 1's start hall) this
+# goes rifle, pistol, rifle, pistol, rifle, rifle (the shotgun is skipped while not owned)
+WEAPON_TEST = ({"wprev": True}, {"wcycle": True}, {"wsel": 1}, {"wcycle": True}, {"wsel": 3})
 
 
 # Use points stand against the door or switch (the player box stops 0.25 tile short and use

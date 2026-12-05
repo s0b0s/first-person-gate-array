@@ -76,10 +76,10 @@ package game_tables_pkg is
 		42 => "0101011000000011000111", -- 3_die3
 		43 => "0101011000011111101000", -- 3_corpse
 		44 => "0100010011000110001010", -- 3_attack2
-		45 => "0101110101000010001000", -- 4_fly_a
-		46 => "0101101101000010001001", -- 4_fly_b
-		47 => "0110000101100011001010", -- 4_expl_a
-		48 => "0110001000000011001011", -- 4_expl_b
+		45 => "0101110101000010001001", -- 4_fly_a
+		46 => "0101101101000010001010", -- 4_fly_b
+		47 => "0110000101100011001011", -- 4_expl_a
+		48 => "0110001000000011001100", -- 4_expl_b
 		49 => "0110001100100000100000", -- 4_gone
 		50 => "0110010000011111100000", -- 5_idle
 		others => (others => '0')
@@ -125,7 +125,7 @@ package game_tables_pkg is
 
 	-- Sprite art frames: offset from ART_BASE, width, height
 	type frame_row_t is array (0 to 2) of natural;
-	type frame_table_t is array (0 to 60) of frame_row_t;
+	type frame_table_t is array (0 to 57) of frame_row_t;
 	constant FRAME_TABLE: frame_table_t := (
 		(0, 64, 64), -- frame 0
 		(4096, 64, 64), -- frame 1
@@ -178,15 +178,12 @@ package game_tables_pkg is
 		(165888, 32, 32), -- frame 48
 		(166912, 32, 32), -- frame 49
 		(167936, 32, 32), -- frame 50
-		(168960, 32, 32), -- frame 51
-		(169984, 32, 32), -- frame 52
-		(171008, 32, 32), -- frame 53
-		(172032, 32, 32), -- frame 54
-		(173056, 64, 64), -- frame 55
-		(177152, 64, 64), -- frame 56
-		(181248, 64, 64), -- frame 57
-		(185344, 64, 64), -- frame 58
-		(189440, 64, 64), -- frame 59
-		(193536, 64, 64) -- frame 60
+		(168960, 64, 64), -- frame 51
+		(173056, 64, 64), -- frame 52
+		(177152, 64, 64), -- frame 53
+		(181248, 64, 64), -- frame 54
+		(185344, 64, 64), -- frame 55
+		(189440, 64, 64), -- frame 56
+		(193536, 64, 64) -- frame 57
 	);
 end package game_tables_pkg;

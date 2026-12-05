@@ -26,7 +26,7 @@
 --                         transparent
 --                   MAP   every seen tile as a cell x cell square, then
 --                         keys, player and direction cell
---                 String ROM: 51 strings of up to 40 characters. A run of
+--                 String ROM: 52 strings of up to 39 characters. A run of
 --                 one lowercase letter is a number field, right-aligned
 --                 with leading spaces (seconds zero padded), like num() in
 --                 the model. The 17 fields are converted to BCD at start
@@ -155,16 +155,16 @@ architecture arch of overlay is
 	constant STR_DBG2: string := "LATE    ppppppp";
 	constant STR_DBG3: string := "SPRITES qqqqqqq";
 
-	constant STR_COUNT: natural := 51;
-	constant STR_LEN: natural := 40;
+	constant STR_COUNT: natural := 52;
+	constant STR_LEN: natural := 39; -- Longest string (END_1); 52 x 39 fits the 2048-entry ROM
 	constant MSG_BASE: natural := 28; -- String of message id m is MSG_BASE + m - 1
-	constant BRIEF_BASE: natural := 39; -- Briefing line k of level n: BRIEF_BASE + 4 (n - 1) + k
-	subtype str40_t is string(1 to STR_LEN);
-	type str_table_t is array (0 to STR_COUNT - 1) of str40_t;
+	constant BRIEF_BASE: natural := 40; -- Briefing line k of level n: BRIEF_BASE + 4 (n - 1) + k
+	subtype str_t is string(1 to STR_LEN);
+	type str_table_t is array (0 to STR_COUNT - 1) of str_t;
 	type len_table_t is array (0 to STR_COUNT - 1) of natural;
 
-	function pad(s: string) return str40_t is
-		variable r: str40_t := (others => ' ');
+	function pad(s: string) return str_t is
+		variable r: str_t := (others => ' ');
 	begin
 		for i in 1 to s'length loop
 			r(i) := s(s'low + i - 1);
@@ -180,8 +180,8 @@ architecture arch of overlay is
 		pad(STR_V_AMMO), pad(STR_V_WEAPON), pad(PAUSED), pad(DIED), pad(STR_DBG0),
 		pad(STR_DBG1), pad(STR_DBG2), pad(STR_DBG3), pad(MSG_1), pad(MSG_2),
 		pad(MSG_3), pad(MSG_4), pad(MSG_5), pad(MSG_6), pad(MSG_7),
-		pad(MSG_8), pad(MSG_9), pad(MSG_10), pad(MSG_11), pad(BRIEF_1_0),
-		pad(BRIEF_1_1), pad(BRIEF_1_2), pad(BRIEF_1_3), pad(BRIEF_2_0), pad(BRIEF_2_1),
+		pad(MSG_8), pad(MSG_9), pad(MSG_10), pad(MSG_11), pad(MSG_12),
+		pad(BRIEF_1_0), pad(BRIEF_1_1), pad(BRIEF_1_2), pad(BRIEF_1_3), pad(BRIEF_2_0), pad(BRIEF_2_1),
 		pad(BRIEF_2_2), pad(BRIEF_2_3), pad(BRIEF_3_0), pad(BRIEF_3_1), pad(BRIEF_3_2),
 		pad(BRIEF_3_3)
 	);
@@ -194,7 +194,7 @@ architecture arch of overlay is
 		PAUSED'length, DIED'length, STR_DBG0'length, STR_DBG1'length, STR_DBG2'length,
 		STR_DBG3'length, MSG_1'length, MSG_2'length, MSG_3'length, MSG_4'length,
 		MSG_5'length, MSG_6'length, MSG_7'length, MSG_8'length, MSG_9'length,
-		MSG_10'length, MSG_11'length, BRIEF_1_0'length, BRIEF_1_1'length, BRIEF_1_2'length,
+		MSG_10'length, MSG_11'length, MSG_12'length, BRIEF_1_0'length, BRIEF_1_1'length, BRIEF_1_2'length,
 		BRIEF_1_3'length, BRIEF_2_0'length, BRIEF_2_1'length, BRIEF_2_2'length,
 		BRIEF_2_3'length, BRIEF_3_0'length, BRIEF_3_1'length, BRIEF_3_2'length,
 		BRIEF_3_3'length
@@ -486,7 +486,7 @@ architecture arch of overlay is
 	signal str_raw: natural range 0 to 127;
 	signal str_sel: natural range 0 to STR_COUNT - 1; -- String the TEXT command prints
 	signal text_len: natural range 0 to 40;
-	signal wf: natural range 0 to 60; -- Weapon frame
+	signal wf: natural range 0 to 57; -- Weapon frame
 	signal tile_color: natural range 0 to 255;
 	signal key_tile: unsigned(11 downto 0); -- Tile of key slot key, y * 64 + x
 	signal key_on: std_logic; -- Key slot key is on the floor
@@ -558,8 +558,8 @@ begin
 	str_sel <= 0 when (str_raw > STR_COUNT - 1) else str_raw;
 	text_len <= LENS(str_sel);
 
-	-- Guard: a weapon frame number past the table (60) reads frame 55
-	wf <= wframe when (wframe <= 60) else 55;
+	-- Guard: a weapon frame number past the table (57) reads frame 51 (the pistol)
+	wf <= wframe when (wframe <= 57) else 51;
 
 	-- Map cell color of the tile word: special 16:14 (1..3 doors, 4 exit), texture 3:0 (0 open)
 	tile_color <= MAP_OPEN when (unsigned(map_data_i(3 downto 0)) = 0) else

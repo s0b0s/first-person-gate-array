@@ -235,8 +235,9 @@ architecture arch of game_core is
 	constant I_SHOTGUN: natural := 5;
 	constant I_KEY1: natural := 6;
 	constant I_KEY2: natural := 7;
+	constant I_RIFLE: natural := 8;
 	constant ITEM_BASE: natural := 38; -- art.py: first item / effect frame
-	constant WEAPON_BASE: natural := 55; -- art.py: first weapon frame
+	constant WEAPON_BASE: natural := 51; -- art.py: first weapon frame
 
 	-- Actor word flag bits (game_pkg ACTOR_FLAGS_*, plus ambush bit 63)
 	constant ACTOR_ACTIVE: natural := ACTOR_FLAGS_LO;
@@ -410,13 +411,13 @@ architecture arch of game_core is
 	signal pl_armor: unsigned(7 downto 0) := (others => '0');
 	signal pl_bullets: unsigned(7 downto 0) := to_unsigned(50, 8);
 	signal pl_shells: unsigned(5 downto 0) := (others => '0');
-	signal pl_weapons: unsigned(1 downto 0) := "01"; -- Bit 0 pistol, bit 1 shotgun
+	signal pl_weapons: unsigned(2 downto 0) := "001"; -- Bit 0 pistol, 1 shotgun, 2 rifle
 	signal pl_weapon: unsigned(1 downto 0) := "01"; -- 1 pistol, 2 shotgun
 	signal saved_health: unsigned(7 downto 0) := to_unsigned(100, 8);
 	signal saved_armor: unsigned(7 downto 0) := (others => '0');
 	signal saved_bullets: unsigned(7 downto 0) := to_unsigned(50, 8);
 	signal saved_shells: unsigned(5 downto 0) := (others => '0');
-	signal saved_weapons: unsigned(1 downto 0) := "01";
+	signal saved_weapons: unsigned(2 downto 0) := "001";
 	signal saved_weapon: unsigned(1 downto 0) := "01";
 	signal px, py: pos_t := (others => '0');
 	signal angle: unsigned(9 downto 0) := (others => '0');
@@ -604,7 +605,7 @@ architecture arch of game_core is
 	signal q_state: unsigned(6 downto 0);
 	signal q_health: unsigned(11 downto 0);
 	signal q_typ: unsigned(2 downto 0);
-	signal q_kind: natural range 0 to 7; -- Item kind (health 2:0)
+	signal q_kind: natural range 0 to 15; -- Item kind (health 3:0)
 	signal q_k, a_k: natural range 0 to 3; -- TYPE_TABLE rows of q and a
 	signal q_frame: unsigned(4 downto 0); -- State art frame of q
 	signal q_art: unsigned(7 downto 0); -- Sprite art frame of q
@@ -619,6 +620,7 @@ architecture arch of game_core is
 	signal go: std_logic; -- Use, or fire newly pressed (not held)
 	signal took: std_logic; -- Pickup q_kind is taken
 	signal wpn_next: unsigned(1 downto 0); -- Weapon after this frame's selection
+	signal wpn_cycle: unsigned(1 downto 0); -- Next / previous owned weapon
 	signal eye_t: unsigned(6 downto 0);
 	signal peek_t: signed(5 downto 0);
 	signal vel_x, vel_y: signed(19 downto 0);
@@ -733,12 +735,12 @@ begin
 	q_state <= unsigned(aq(ACTOR_STATE_HI downto ACTOR_STATE_LO));
 	q_health <= unsigned(aq(ACTOR_HEALTH_HI downto ACTOR_HEALTH_LO));
 	q_typ <= unsigned(aq(ACTOR_TYPE_HI downto ACTOR_TYPE_LO));
-	q_kind <= to_integer(q_health(2 downto 0));
+	q_kind <= to_integer(q_health(3 downto 0));
 	q_k <= to_integer(q_typ(1 downto 0)); -- Monster types 0..3 (only monsters ever ask)
 	q_frame <= unsigned(STATE_TABLE(to_integer(q_state))(STATE_FRAME_HI downto STATE_FRAME_LO));
 	-- Art frame: items 38 + kind, fireballs 38 + state frame, monsters
 	-- 0 / 9 / 18 / 27 + state frame (art.py)
-	q_art <= to_unsigned(ITEM_BASE, 8) + resize(q_health(2 downto 0), 8) when (q_typ = T_ITEM) else
+	q_art <= to_unsigned(ITEM_BASE, 8) + resize(q_health(3 downto 0), 8) when (q_typ = T_ITEM) else
 		to_unsigned(ITEM_BASE, 8) + resize(q_frame, 8) when (q_typ = T_FIREBALL) else
 		to_unsigned(9 * q_k, 8) + resize(q_frame, 8);
 
@@ -894,7 +896,7 @@ begin
 			when 10 =>
 				word(5 downto 0) <= std_logic_vector(pl_shells);
 			when 11 =>
-				word(1 downto 0) <= std_logic_vector(pl_weapons);
+				word(2 downto 0) <= std_logic_vector(pl_weapons);
 			when 12 =>
 				word(1 downto 0) <= std_logic_vector(pl_weapon);
 			when 13 =>
@@ -993,13 +995,43 @@ begin
 	box_x1 <= bx + CAM_HALF when (bsmall = '1') else bx + HALF;
 	box_y0 <= by - CAM_HALF when (bsmall = '1') else by - HALF;
 	box_y1 <= by + CAM_HALF when (bsmall = '1') else by + HALF;
-	-- Weapon select keys, then the cycle key
+	-- Weapon select keys 1..3 (owned weapons only), else the next (right click,
+	-- wheel down) or previous (wheel up) owned weapon (game.cycle_weapon)
 	wpn_next <= unsigned(snap(SNAP_WSEL_HI downto SNAP_WSEL_LO)) when
 		(((snap(SNAP_WSEL_HI downto SNAP_WSEL_LO) = "01") and (pl_weapons(0) = '1')) or
-		((snap(SNAP_WSEL_HI downto SNAP_WSEL_LO) = "10") and (pl_weapons(1) = '1'))) else
-		"10" when ((snap(SNAP_WCYCLE) = '1') and (pl_weapon = 1) and (pl_weapons(1) = '1')) else
-		"01" when (snap(SNAP_WCYCLE) = '1') else
+		((snap(SNAP_WSEL_HI downto SNAP_WSEL_LO) = "10") and (pl_weapons(1) = '1')) or
+		((snap(SNAP_WSEL_HI downto SNAP_WSEL_LO) = "11") and (pl_weapons(2) = '1'))) else
+		wpn_cycle when ((snap(SNAP_WCYCLE) = '1') or (snap(SNAP_WPREV) = '1')) else
 		pl_weapon;
+
+	-- Next / previous owned weapon, wrapping 1, 2, 3 (forward wins if both)
+	process(pl_weapon, pl_weapons, snap)
+		variable w: unsigned(1 downto 0);
+		variable found: boolean;
+	begin
+		w := pl_weapon;
+		found := false;
+		wpn_cycle <= pl_weapon;
+		for k in 1 to 2 loop
+			if (snap(SNAP_WCYCLE) = '1') then
+				if (w = 3) then
+					w := "01";
+				else
+					w := w + 1;
+				end if;
+			else
+				if (w = 1) then
+					w := "11";
+				else
+					w := w - 1;
+				end if;
+			end if;
+			if ((not found) and (pl_weapons(to_integer(w) - 1) = '1')) then
+				wpn_cycle <= w;
+				found := true;
+			end if;
+		end loop;
+	end process;
 	-- Item kinds 0, 1 health, 2 armor, 3 bullets, 4 shells: taken only below
 	-- the cap; 5 shotgun, 6 and 7 keys: always
 	took <= '1' when ((((q_kind = 0) or (q_kind = 1)) and (pl_health < 100)) or ((q_kind = 2) and (pl_armor < 100)) or
@@ -1120,13 +1152,13 @@ begin
 			pl_armor <= (others => '0');
 			pl_bullets <= to_unsigned(50, 8);
 			pl_shells <= (others => '0');
-			pl_weapons <= "01";
+			pl_weapons <= "001";
 			pl_weapon <= "01";
 			saved_health <= to_unsigned(100, 8);
 			saved_armor <= (others => '0');
 			saved_bullets <= to_unsigned(50, 8);
 			saved_shells <= (others => '0');
-			saved_weapons <= "01";
+			saved_weapons <= "001";
 			saved_weapon <= "01";
 			px <= (others => '0');
 			py <= (others => '0');
@@ -1441,7 +1473,7 @@ begin
 								pl_armor <= (others => '0');
 								pl_bullets <= to_unsigned(50, 8);
 								pl_shells <= (others => '0');
-								pl_weapons <= "01";
+								pl_weapons <= "001";
 								pl_weapon <= "01";
 								level <= "01";
 								flow <= FL_BRIEFING;
@@ -1750,7 +1782,7 @@ begin
 									pl_shells <= to_unsigned(50, 6);
 								end if;
 							when 5 =>
-								pl_weapons <= pl_weapons or "10";
+								pl_weapons <= pl_weapons or "010";
 								pl_weapon <= "10";
 								if (pl_shells < 42) then
 									pl_shells <= pl_shells + 8;
@@ -1759,8 +1791,18 @@ begin
 								end if;
 							when 6 =>
 								keys <= keys or "01";
-							when others =>
+							when 7 =>
 								keys <= keys or "10";
+							when I_RIFLE =>
+								pl_weapons <= pl_weapons or "100";
+								pl_weapon <= "11";
+								if (pl_bullets < 180) then
+									pl_bullets <= pl_bullets + 20;
+								else
+									pl_bullets <= to_unsigned(200, 8);
+								end if;
+							when others =>
+								null;
 						end case;
 						if (took = '1') then
 							-- Write the item back inactive
@@ -1770,9 +1812,14 @@ begin
 							aram_wdata(ACTOR_ACTIVE) <= '0';
 							items <= items + 1;
 							pflash <= to_unsigned(6, 3);
-							msg <= to_unsigned(q_kind + 1, 4); -- ITEM_MSG[kind]
+							-- ITEM_MSG[kind]: kind + 1, the rifle's message is 12
+							if (q_kind = I_RIFLE) then
+								msg <= to_unsigned(12, 4);
+							else
+								msg <= to_unsigned(q_kind + 1, 4);
+							end if;
 							msg_timer <= to_unsigned(MSG_TIME, 7);
-							if (q_kind = I_SHOTGUN) then
+							if ((q_kind = I_SHOTGUN) or (q_kind = I_RIFLE)) then
 								snd_id <= to_unsigned(SND_WEAPON, 5);
 							else
 								snd_id <= to_unsigned(SND_ITEM, 5);
@@ -1922,6 +1969,15 @@ begin
 							snd_id <= to_unsigned(SND_SHOTGUN, 5);
 							hk <= to_unsigned(0, 3); -- Columns 136, 144 .. 184
 							hshot <= '1';
+							core_state <= CORE_SND;
+						elsif ((wpn_next = 3) and (pl_bullets > 0)) then
+							-- Rifle: the pistol's shot every 10 frames while fire is held
+							pl_bullets <= pl_bullets - 1;
+							cooldown <= to_unsigned(10, 6);
+							flash <= to_unsigned(4, 3);
+							snd_id <= to_unsigned(SND_PISTOL, 5);
+							hk <= to_unsigned(3, 3); -- Column 160 only
+							hshot <= '0';
 							core_state <= CORE_SND;
 						end if;
 					end if;
@@ -2582,6 +2638,13 @@ begin
 							hud_out(HUD_WFRAME_HI downto HUD_WFRAME_LO) <= std_logic_vector(to_unsigned(WEAPON_BASE + 1, 8));
 						else
 							hud_out(HUD_WFRAME_HI downto HUD_WFRAME_LO) <= std_logic_vector(to_unsigned(WEAPON_BASE, 8));
+						end if;
+					elsif (pl_weapon = 3) then
+						hud_out(HUD_AMMO_HI downto HUD_AMMO_LO) <= std_logic_vector(pl_bullets);
+						if (flash > 0) then
+							hud_out(HUD_WFRAME_HI downto HUD_WFRAME_LO) <= std_logic_vector(to_unsigned(WEAPON_BASE + 6, 8));
+						else
+							hud_out(HUD_WFRAME_HI downto HUD_WFRAME_LO) <= std_logic_vector(to_unsigned(WEAPON_BASE + 5, 8));
 						end if;
 					else
 						hud_out(HUD_AMMO_HI downto HUD_AMMO_LO) <= std_logic_vector(resize(pl_shells, 8));

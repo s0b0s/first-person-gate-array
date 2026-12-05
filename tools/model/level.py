@@ -408,6 +408,7 @@ def level1():
     lv.item(38, 5, A.I_HEALTH)
     lv.item(46, 42, A.I_SHOTGUN)
     lv.item(46, 36, A.I_KEY1)                                # between the dais and the exit door
+    lv.item(12, 8, A.I_RIFLE)                                # in the start hall, on the way out
     lv.item(25, 42, A.I_SHELLS)
     lv.item(5, 44, A.I_MEDIKIT)
     lv.item(59, 25, A.I_ARMOR)
