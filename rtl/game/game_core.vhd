@@ -203,6 +203,11 @@ architecture arch of game_core is
 	constant BODY_H: natural := 40; -- PLAYER_H = ACTOR_H = 40
 	constant FALL_ACC: natural := 2;
 	constant FALL_MAX: natural := 16;
+	-- Shot damage by the target's depth z (Q6.10, 1024 = 1 tile): bands under 2, 5 and 10
+	-- tiles, then farther (game.py SHOT_DAMAGE)
+	constant DMG_Z1: natural := 2048;
+	constant DMG_Z2: natural := 5120;
+	constant DMG_Z3: natural := 10240;
 
 	constant FL_TITLE: unsigned(2 downto 0) := "000";
 	constant FL_BRIEFING: unsigned(2 downto 0) := "001";
@@ -1989,11 +1994,9 @@ begin
 
 				--------------------------------------------------------------
 				-- Hitscan (Game.hitscan): the nearest span over the column in
-				-- front of the wall; damage 5 * (1 + (random & 3)) drawn first
+				-- front of the wall takes the weapon's damage for its depth
 				--------------------------------------------------------------
 				when CORE_HS_COL =>
-					lfsr <= lfsr_n;
-					hdmg <= times_const(lfsr_n(1 downto 0) + "0001", 5);
 					zw_addr <= to_unsigned(136, 9) + shift_left(resize(hk, 9), 3);
 					wret <= CORE_HS_ZW;
 					core_state <= CORE_WAIT;
@@ -2029,6 +2032,39 @@ begin
 
 				when CORE_HS_END =>
 					if (best_v = '1') then
+						-- Damage by weapon and depth band: pistol 20 15 10 5, shotgun
+						-- pellet 20 10 5 2, rifle 15 15 12 10
+						if (best_z < DMG_Z1) then
+							if (pl_weapon = 3) then
+								hdmg <= to_unsigned(15, 6);
+							else
+								hdmg <= to_unsigned(20, 6);
+							end if;
+						elsif (best_z < DMG_Z2) then
+							if (pl_weapon = 1) then
+								hdmg <= to_unsigned(15, 6);
+							elsif (pl_weapon = 2) then
+								hdmg <= to_unsigned(10, 6);
+							else
+								hdmg <= to_unsigned(15, 6);
+							end if;
+						elsif (best_z < DMG_Z3) then
+							if (pl_weapon = 1) then
+								hdmg <= to_unsigned(10, 6);
+							elsif (pl_weapon = 2) then
+								hdmg <= to_unsigned(5, 6);
+							else
+								hdmg <= to_unsigned(12, 6);
+							end if;
+						else
+							if (pl_weapon = 1) then
+								hdmg <= to_unsigned(5, 6);
+							elsif (pl_weapon = 2) then
+								hdmg <= to_unsigned(2, 6);
+							else
+								hdmg <= to_unsigned(10, 6);
+							end if;
+						end if;
 						aaddr <= best_i;
 						ai <= best_i;
 						wret <= CORE_DA;
@@ -2658,8 +2694,9 @@ begin
 					end if;
 					hud_out(HUD_WEAPON_HI downto HUD_WEAPON_LO) <= std_logic_vector(pl_weapon);
 					hud_out(HUD_KEYS_HI downto HUD_KEYS_LO) <= std_logic_vector(keys);
-					-- BOB = 0 1 2 3 4 3 2 1 by phase bits 4:2, only while PLAYING
-					if (flow = FL_PLAYING) then
+					-- BOB = 0 1 2 3 4 3 2 1 by phase bits 4:2 while PLAYING, kept
+					-- while PAUSED (the phase stands still, so the weapon does too)
+					if ((flow = FL_PLAYING) or (flow = FL_PAUSED)) then
 						case phase(4 downto 2) is
 							when "000" =>
 								hud_out(HUD_BOB_HI downto HUD_BOB_LO) <= "000";

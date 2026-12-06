@@ -169,19 +169,24 @@ def draw_overlay(image, hud, cam, tiles, seen, keys, blob, table, debug_values=(
             cv.put(x, y, C_WHITE)
         cv.rect(256, 4, 64, 64, C_BLACK)
         draw_map(cv, 256, 4, 1, tiles, seen, keys, px, py, cs, sn)
+    # Status bar: five groups with equal gaps (14 or 15 pixels) between them and at the
+    # edges; each label and each value at its widest (100%, 200, 3, the two key squares)
+    # centered in its group, counting only lit columns (a glyph is 5 of its 8 columns);
+    # fewer digits keep their places, the leading ones blank
     cv.rect(0, BAR_Y, W, H - BAR_Y, C_BAR)
-    for x, label in ((4, "HEALTH"), (76, "ARMOR"), (148, "AMMO"), (204, "WEAPON"), (268, "KEYS")):
+    for x, label in ((20, "HEALTH"), (97, "ARMOR"), (165, "AMMO"), (216, "WEAPON"), (275, "KEYS")):
         cv.text(x, 211, 1, C_LGRAY, label)
-    cv.text(4, 221, 2, C_YELLOW, num(hud["health"], 3) + "%")
-    cv.text(76, 221, 2, C_YELLOW, num(hud["armor"], 3) + "%")
-    cv.text(148, 221, 2, C_YELLOW, num(hud["ammo"], 3))
-    cv.text(220, 221, 2, C_YELLOW, str(hud["weapon"]))
-    cv.rect(268, 222, 12, 12, C_BLUE_KEY if hud["keys"] & 1 else C_DGRAY)
-    cv.rect(286, 222, 12, 12, C_RED_KEY if hud["keys"] & 2 else C_DGRAY)
+    cv.text(14, 221, 2, C_YELLOW, num(hud["health"], 3) + "%")
+    cv.text(87, 221, 2, C_YELLOW, num(hud["armor"], 3) + "%")
+    cv.text(159, 221, 2, C_YELLOW, num(hud["ammo"], 3))
+    cv.text(233, 221, 2, C_YELLOW, str(hud["weapon"]))
+    cv.rect(275, 222, 12, 12, C_BLUE_KEY if hud["keys"] & 1 else C_DGRAY)
+    cv.rect(293, 222, 12, 12, C_RED_KEY if hud["keys"] & 2 else C_DGRAY)
     if hud["msg"]:
         cv.text(4, 4, 1, C_YELLOW, MESSAGES[hud["msg"]])
     if flow == 3:
-        cv.rect(100, 96, 120, 24, C_BLACK)
+        # The box 3 pixels left of center, like the word (its last glyph's blank columns)
+        cv.rect(97, 96, 120, 24, C_BLACK)
         cv.text_center(100, 2, C_WHITE, "PAUSED")
     if flow == 4:
         cv.text_center(100, 1, C_WHITE, "YOU DIED - PRESS SPACE OR FIRE")

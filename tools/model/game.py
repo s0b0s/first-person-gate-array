@@ -43,6 +43,12 @@ STEP_MAX, PLAYER_H, ACTOR_H = 24, 40, 40
 FALL_ACC, FALL_MAX = 2, 16
 COOLDOWN = {1: 14, 2: 40, 3: 10}   # frames between shots (rifle: 6 a second)
 SHOTGUN_COLS = [160 + 8 * k for k in range(-3, 4)]
+# Damage of a bullet or pellet by the target's depth z (Q6.10 tiles): under 2 tiles, under 5,
+# under 10, farther
+DAMAGE_RANGES = (2 << 10, 5 << 10, 10 << 10)
+SHOT_DAMAGE = {1: (20, 15, 10, 5),       # pistol
+               2: (20, 10, 5, 2),        # shotgun, per pellet
+               3: (15, 15, 12, 10)}      # rifle
 MAX_HEALTH, MAX_ARMOR, MAX_BULLETS, MAX_SHELLS = 100, 200, 200, 50
 MSG_TIME = 120
 BOB = [0, 1, 2, 3, 4, 3, 2, 1]
@@ -557,14 +563,17 @@ class Game:
                 self.enter(i, A.STATES.rows[a.state][3])
 
     # ---------------------------------------------------------------- weapon
-    def hitscan(self, col, spans, zwall, dmg):
+    def hitscan(self, col, spans, zwall, weapon):
+        """The nearest target sprite over screen column col in front of the wall there takes
+        the weapon's damage for its depth (SHOT_DAMAGE)."""
         best = None
         for idx, x0, x1, z in spans:
             if x0 <= col <= x1 and z < zwall[col]:
                 if best is None or z < best[1]:
                     best = (idx, z)
         if best is not None:
-            self.damage_actor(best[0], dmg)
+            band = sum(1 for r in DAMAGE_RANGES if best[1] >= r)
+            self.damage_actor(best[0], SHOT_DAMAGE[weapon][band])
 
     def weapon(self, s, spans, zwall, fire_edge):
         p = self.player
@@ -584,20 +593,20 @@ class Game:
                 p.bullets -= 1
                 self.cooldown, self.flash = COOLDOWN[1], 4
                 self.sound(A.S_PISTOL, None)
-                self.hitscan(160, spans, zwall, 5 * (1 + (self.random() & 3)))
+                self.hitscan(160, spans, zwall, 1)
                 self.alert()
             elif p.weapon == 2 and p.shells > 0:
                 p.shells -= 1
                 self.cooldown, self.flash = COOLDOWN[2], 4
                 self.sound(A.S_SHOTGUN, None)
                 for col in SHOTGUN_COLS:
-                    self.hitscan(col, spans, zwall, 5 * (1 + (self.random() & 3)))
+                    self.hitscan(col, spans, zwall, 2)
                 self.alert()                # every shot wakes monsters, as in the RTL
             elif p.weapon == 3 and p.bullets > 0:
                 p.bullets -= 1
                 self.cooldown, self.flash = COOLDOWN[3], 4
                 self.sound(A.S_PISTOL, None)
-                self.hitscan(160, spans, zwall, 5 * (1 + (self.random() & 3)))
+                self.hitscan(160, spans, zwall, 3)
                 self.alert()
 
     def alert(self):
@@ -874,7 +883,8 @@ class Game:
             "flow": self.flow, "level": self.level, "health": p.health, "armor": p.armor,
             "ammo": p.shells if p.weapon == 2 else p.bullets, "weapon": p.weapon,
             "keys": self.keys, "wframe": self.weapon_frame(),
-            "bob": BOB[(self.phase >> 2) & 7] if self.flow == PLAYING else 0,
+            # The weapon keeps its bob while paused (it would jump up otherwise)
+            "bob": BOB[(self.phase >> 2) & 7] if self.flow in (PLAYING, PAUSED) else 0,
             "msg": self.msg, "kills": self.kills, "total_kills": self.total_kills,
             "items": self.items, "total_items": self.total_items, "secrets": self.secrets,
             "total_secrets": self.total_secrets, "t_min": self.t_min, "t_sec": self.t_sec,
