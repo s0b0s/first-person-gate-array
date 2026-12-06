@@ -26,7 +26,7 @@ import actors as A
 SIZE = 64
 WALL_CHARS = {1: "#", 2: "S", 3: "W", 4: "M", 5: "T", 6: "G", 7: "B", 8: "D"}
 DOOR_TEX = 8
-SWITCH_TEX = 5
+SWITCH_TEX = 9               # textures.exit_switch()
 SP_DOOR, SP_LOCKED1, SP_LOCKED2, SP_EXIT, SP_SECRET, SP_TOXIC, SP_RAMP = 1, 2, 3, 4, 5, 6, 7
 RAMP_DIRS = {"+x": 0, "-x": 1, "+y": 2, "-y": 3}
 RAMP_STEP = {0: (1, 0), 1: (-1, 0), 2: (0, 1), 3: (0, -1)}   # (dx, dy) toward the high end
@@ -49,7 +49,7 @@ class Level:
         self.ramp_dir = [[None] * SIZE for _ in range(SIZE)]
         self.sky = [[False] * SIZE for _ in range(SIZE)]
         self.start = (1.5, 1.5, 0)                        # x, y in tiles, angle 0..1023
-        self.actors = []                                  # (x, y, type, kind)
+        self.actors = []                                  # (x, y, type, kind, health)
 
     def zone(self, x0, y0, x1, y1, light=None, floor=None, ceil=None, ltype=None):
         """Floor, ceiling, light and light type for x0..x1, y0..y1 (inclusive)."""
@@ -128,12 +128,13 @@ class Level:
                 if self.wall[y][x] == 0:
                     self.special[y][x] = SP_TOXIC
 
-    def monster(self, x, y, typ, ambush=False):
-        """ambush: the monster ignores sound alerts (wakes by sight or when hit)."""
-        self.actors.append((x + 0.5, y + 0.5, typ, 1 if ambush else 0))
+    def monster(self, x, y, typ, ambush=False, health=None):
+        """ambush: the monster ignores sound alerts (wakes by sight or when hit); health:
+        starting health in place of the type's (test maps only)."""
+        self.actors.append((x + 0.5, y + 0.5, typ, 1 if ambush else 0, health or 0))
 
     def item(self, x, y, kind):
-        self.actors.append((x + 0.5, y + 0.5, A.ITEM, kind))
+        self.actors.append((x + 0.5, y + 0.5, A.ITEM, kind, 0))
 
     def check_doors(self):
         for y in range(SIZE):
@@ -156,12 +157,14 @@ class Level:
     def check_heights(self):
         for y in range(SIZE):
             for x in range(SIZE):
-                assert self.fh[y][x] * 8 <= 64 - self.ch[y][x] * 8 - 8,                     "tile %d,%d: floor above its ceiling" % (x, y)
+                assert self.fh[y][x] * 8 <= 64 - self.ch[y][x] * 8 - 8, \
+                    "tile %d,%d: floor above its ceiling" % (x, y)
                 if self.door[y][x] is not None:
                     # A door tile takes the heights of both tiles along its axis
                     o = self.door[y][x]
                     for cx, cy in (((x - 1, y), (x + 1, y)) if o == 0 else ((x, y - 1), (x, y + 1))):
-                        assert (self.fh[cy][cx], self.ch[cy][cx]) == (self.fh[y][x], self.ch[y][x]),                             "door at %d,%d: heights differ from %d,%d" % (x, y, cx, cy)
+                        assert (self.fh[cy][cx], self.ch[cy][cx]) == (self.fh[y][x], self.ch[y][x]), \
+                            "door at %d,%d: heights differ from %d,%d" % (x, y, cx, cy)
                 if self.sky[y][x]:
                     assert self.wall[y][x] == 0 and self.door[y][x] is None
                 d = self.ramp_dir[y][x]
@@ -171,13 +174,17 @@ class Level:
                 assert self.ch[y][x] == 0 and not self.sky[y][x], "ramp %d,%d: full-height ceiling" % (x, y)
                 for sx, sy in ((dy, dx), (-dy, -dx)):          # the two sides: walls or the same ramp
                     cx, cy = x + sx, y + sy
-                    assert self.wall[cy][cx] != 0 or self.ramp_dir[cy][cx] == d,                         "ramp %d,%d: side %d,%d must be a wall or the same ramp" % (x, y, cx, cy)
+                    assert self.wall[cy][cx] != 0 or self.ramp_dir[cy][cx] == d, \
+                        "ramp %d,%d: side %d,%d must be a wall or the same ramp" % (x, y, cx, cy)
                 for ex, ey in ((x + dx, y + dy), (x - dx, y - dy)):
                     # The two ends: open or a door, and no ramp unless it continues this one
-                    assert self.wall[ey][ex] == 0 or self.door[ey][ex] is not None,                         "ramp %d,%d: end %d,%d must be open or a door" % (x, y, ex, ey)
-                    assert self.ramp_dir[ey][ex] in (None, d),                         "ramp %d,%d: end %d,%d is a ramp in another direction" % (x, y, ex, ey)
+                    assert self.wall[ey][ex] == 0 or self.door[ey][ex] is not None, \
+                        "ramp %d,%d: end %d,%d must be open or a door" % (x, y, ex, ey)
+                    assert self.ramp_dir[ey][ex] in (None, d), \
+                        "ramp %d,%d: end %d,%d is a ramp in another direction" % (x, y, ex, ey)
                 bx, by = x - dx, y - dy
-                assert self.ramp_dir[by][bx] == d or self.fh[y][x] == self.fh[by][bx],                     "ramp %d,%d: its low end must match the tile behind it" % (x, y)
+                assert self.ramp_dir[by][bx] == d or self.fh[y][x] == self.fh[by][bx], \
+                    "ramp %d,%d: its low end must match the tile behind it" % (x, y)
 
     def check(self):
         self.check_doors()
@@ -186,7 +193,7 @@ class Level:
             for x, y in ((i, 0), (i, SIZE - 1), (0, i), (SIZE - 1, i)):
                 assert self.wall[y][x] != 0, "the map border must be solid"
         assert len(self.actors) <= MAX_LEVEL_ACTORS
-        for x, y, _, _ in self.actors:
+        for x, y, *_ in self.actors:
             assert self.wall[int(y)][int(x)] == 0, "actor inside a wall at %s,%s" % (x, y)
 
     def tile_words(self):
@@ -216,14 +223,14 @@ class Level:
     def actor_records(self):
         """Initial actor records (64-bit ints), in level order."""
         recs = []
-        for x, y, typ, kind in self.actors:
+        for x, y, typ, kind, hp in self.actors:
             if typ == A.ITEM:
                 state = A.STATES.key[(A.ITEM, "idle")]
                 health = kind
                 flags = 1                       # active
             else:
                 state = A.STATES.key[(typ, "stand")]
-                health = A.TYPES[typ].health
+                health = hp or A.TYPES[typ].health
                 flags = 1 | 2 | (8 if kind else 0)   # active, solid, ambush
             timer = A.STATES.rows[state][1]
             recs.append(A.pack_actor(int(round(x * 1024)), int(round(y * 1024)), state, timer,
@@ -252,7 +259,7 @@ class Level:
                  "Light per tile is in the zone list in tools/model/level.py.", ""]
         sx, sy, _ = self.start
         marks = {}
-        for x, y, typ, kind in self.actors:
+        for x, y, typ, *_ in self.actors:
             marks[(int(x), int(y))] = "i" if typ == A.ITEM else "m"
         for y in range(SIZE):
             row = ""
@@ -336,7 +343,7 @@ def level_maze():
     lv.monster(40, 56, A.GRUNT)
     # Items
     lv.item(13, 11, A.I_BULLETS)
-    lv.item(38, 5, A.I_HEALTH)
+    lv.item(38, 5, A.I_MEDIKIT)
     lv.item(46, 42, A.I_SHOTGUN)
     lv.item(25, 42, A.I_SHELLS)
     lv.item(5, 44, A.I_MEDIKIT)
@@ -346,7 +353,9 @@ def level_maze():
 
 
 def level1():
-    """Level 1: doors, a blue key and an exit switch; Grunts and Fiends.
+    """Level 1: doors, a blue key and an exit switch; Grunts and Fiends. No weapon lies on the
+    floor: the first two Grunts killed (in the tech room) drop the rifle and the shotgun
+    (Game.grunt_drop).
     Heights: steps to a corner ledge, a ramp and a step up into a raised tech room, a drop into the metal
     hall, a dais, steps up to the exit room, a walkway around a sunken slime pit, and low
     ceilings in a corridor and the wooden room."""
@@ -405,10 +414,8 @@ def level1():
     lv.monster(40, 57, A.FIEND)
     # Items
     lv.item(13, 11, A.I_BULLETS)
-    lv.item(38, 5, A.I_HEALTH)
-    lv.item(46, 42, A.I_SHOTGUN)
+    lv.item(38, 5, A.I_MEDIKIT)
     lv.item(46, 36, A.I_KEY1)                                # between the dais and the exit door
-    lv.item(12, 8, A.I_RIFLE)                                # in the start hall, on the way out
     lv.item(25, 42, A.I_SHELLS)
     lv.item(5, 44, A.I_MEDIKIT)
     lv.item(59, 25, A.I_ARMOR)
@@ -478,13 +485,15 @@ def level2():
     lv.item(24, 37, A.I_MEDIKIT)
     lv.item(50, 23, A.I_ARMOR)
     lv.item(5, 40, A.I_SHELLS)
-    lv.item(15, 27, A.I_HEALTH)
+    lv.item(15, 27, A.I_MEDIKIT)
     lv.item(6, 52, A.I_BULLETS)
     return lv
 
 
 def level3():
-    """Level 3: dark rooms and the boss arena; killing the Boss ends the game.
+    """Level 3: dark rooms and the boss arena. The exit switch is in a small room behind a
+    blue door in the arena's south wall, and the Boss carries the blue key (Game.action,
+    A_DIE): the game ends at the switch, once the Boss is dead.
     Heights: stairs to a platform, a ramp, a raised hall with a lower ceiling, a pit, drops
     and a dais."""
     lv = Level("Level 3", 3)
@@ -503,6 +512,7 @@ def level3():
     lv.heights(40, 12, 43, 15, fh=0)                          #    with a pit 24 deep
     lv.zone(34, 8, 47, 19, ltype=3)                           #    glowing light
     lv.room(34, 32, 59, 57, 4, light=10)                      # D: boss arena
+    lv.room(44, 60, 48, 61, 7, light=13)                      # E: exit room
     lv.heights(44, 42, 49, 47, fh=1)                          #    dais under the Boss
     for px, py in ((40, 38), (53, 38), (40, 51), (53, 51)):
         lv.pillar(px, py, 6)
@@ -519,6 +529,9 @@ def level3():
     lv.heights(28, 40, 33, 40, fh=2)                          # B to the arena: a drop of 16
     lv.add_door(15, 31, 0)
     lv.add_door(30, 40, 0, SP_LOCKED2)                        # only way into the arena: red key
+    lv.corridor(46, 58, 46, 59)
+    lv.add_door(46, 58, 1, SP_LOCKED1)                        # arena to E: the Boss's blue key
+    lv.exit_switch(46, 62)                                   # south wall of room E
     lv.add_door(22, 17, 1)
     lv.secret(47, 19)
     lv.start = (7.5, 31.5, 0)
@@ -528,7 +541,8 @@ def level3():
     lv.monster(25, 42, A.GRUNT)
     lv.monster(36, 10, A.FIEND)
     lv.monster(45, 17, A.BRUTE, ambush=True)                 # guards room C
-    lv.monster(46, 45, A.BOSS, ambush=True)                  # waits in the arena until seen
+    lv.monster(46, 45, A.BOSS, ambush=True)                  # waits in the arena until seen;
+                                                             # carries the blue key
     lv.monster(36, 55, A.FIEND)
     lv.monster(57, 34, A.FIEND)
     lv.item(46, 9, A.I_KEY2)
@@ -586,6 +600,25 @@ def level_alert():
     lv.monster(15, 1, A.GRUNT, ambush=True)
     lv.monster(3, 27, A.GRUNT)
     lv.start = (4.5, 5.5, 0)
+    return lv
+
+
+def level_boss():
+    """Directed Boss-key test map (not a game level; driven by golden5.py). The exit switch
+    is in a closet east of the start, behind a blue door; a weak Boss (40 health) south of
+    the start carries the blue key. The session tries the locked door, kills the Boss (its
+    death gives the key), opens the door and uses the switch."""
+    lv = Level("Boss test", 11)
+    lv.room(4, 4, 10, 8, 2, light=13)                         # start room
+    lv.room(13, 5, 14, 7, 7, light=14)                        # exit closet
+    lv.room(4, 12, 14, 20, 4, light=10)                       # Boss room
+    lv.corridor(7, 9, 7, 11)
+    lv.add_door(7, 10, 1)
+    lv.corridor(11, 6, 12, 6)
+    lv.add_door(11, 6, 0, SP_LOCKED1)
+    lv.exit_switch(15, 6)                                     # east wall of the closet
+    lv.start = (5.5, 6.5, 0)
+    lv.monster(9, 17, A.BOSS, health=40)
     return lv
 
 

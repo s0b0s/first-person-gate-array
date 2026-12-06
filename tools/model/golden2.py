@@ -15,7 +15,7 @@ game2_trace.txt   eight lines per frame of the game session (title, briefing, le
 sprite_cases.txt  per case: C <k>, then K cam_x cam_y angle eye, then P sprite table, then
     Z 320 wall z, then B <image hex 76800 bytes as 240 lines>, then E <expected image>,
     then Q <spans>
-overlay_cases.txt per case: C <k> <name>, then H <hud>, then K cam_x cam_y angle,
+overlay_cases.txt per case: C <k> <name>, then H <hud>, then K player_x player_y angle,
     then M 4096 tile words hex, then V seen bits as 64 lines of 64 '0'/'1', then
     A <n keys> (kind x y), then D 4 debug values, then B <base image>, then E <expected>
 mixer_case.txt    music track and master, then commands "T <sample> id vol pan priority",
@@ -64,6 +64,13 @@ def autopilot(g, waypoints, state, spans):
         # Pistol and shotgun need a new press per shot: release on every other frame
         pull = g.player.weapon == 3 or not g.prev_fire
         return S(turn=max(-24, min(24, diff)), fire=on_target and abs(diff) < 40 and pull)
+    # Weapons are dropped by Grunts: walk to one in sight within 8 tiles before going on
+    for a in g.actors:
+        if a.active and a.type == A.ITEM and a.health in (A.I_RIFLE, A.I_SHOTGUN):
+            dx, dy = a.x / 1024 - px, a.y / 1024 - py
+            if abs(dx) + abs(dy) < 8 and g.los(a):
+                diff = ((angle_to(dx, dy) - g.angle + 512) & 1023) - 512
+                return S(turn=max(-32, min(32, diff)), move=1 if abs(diff) < 96 else 0)
     k = state.get("wp", 0)
     if k >= len(waypoints):
         return S()
@@ -79,17 +86,17 @@ def autopilot(g, waypoints, state, spans):
     target = angle_to(dx, dy)
     diff = ((target - g.angle + 512) & 1023) - 512
     turn = max(-32, min(32, diff))
-    # On the way to the second waypoint, try the weapon changes once, 8 frames apart
+    # Once all three weapons are owned, try the weapon changes once, 8 frames apart
     t, extra = state.get("wt", 0), {}
-    if k == 1 and t < 8 * len(WEAPON_TEST):
+    if g.player.weapons == 7 and t < 8 * len(WEAPON_TEST):
         state["wt"] = t + 1
         if t % 8 == 0:
             extra = WEAPON_TEST[t // 8]
     return S(turn=turn, move=1 if abs(diff) < 96 else 0, run=abs(dx) + abs(dy) > 2, **extra)
 
 
-# Previous, next, key 1, next, key 3: with the pistol and the rifle (level 1's start hall) this
-# goes rifle, pistol, rifle, pistol, rifle, rifle (the shotgun is skipped while not owned)
+# Previous, next, key 1, next, key 3, with all three weapons owned (from the shotgun, its
+# pickup's choice): pistol, shotgun, pistol, shotgun, rifle
 WEAPON_TEST = ({"wprev": True}, {"wcycle": True}, {"wsel": 1}, {"wcycle": True}, {"wsel": 3})
 
 

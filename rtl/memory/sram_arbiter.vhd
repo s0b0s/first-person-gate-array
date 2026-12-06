@@ -11,7 +11,8 @@
 -- Tool versions:  Vivado 2025.1, VHDL-93
 -- Description:    Shares the SRAM controller between four masters
 --                 (numbers MASTER_* in game_pkg): 0 display line fetch,
---                 1 sprite art reads, 2 pixel writes, 3 loader / debug.
+--                 1 sprite art (boot art copy, then renderer reads), 2 pixel
+--                 writes, 3 UART debug port / replay unit.
 --                 Master port: hold req with we/addr/wdata until gnt is
 --                 high for one cycle; the next request may follow
 --                 immediately. Read data returns in order on rvalid (one

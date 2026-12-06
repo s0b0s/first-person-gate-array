@@ -101,7 +101,7 @@ architecture arch of tb_sprite_engine is
 
 	constant PERIOD: time := 10 ns;
 	constant PIXEL_COUNT: natural := 320 * 240;
-	constant ART_BYTES: natural := 197_632;
+	constant ART_BYTES: natural := 196_608;
 	constant LATENCY: natural := 4; -- Clocks from the grant edge to rvalid
 
 	type char_file_t is file of character;

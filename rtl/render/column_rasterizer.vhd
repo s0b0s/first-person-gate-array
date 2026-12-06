@@ -19,7 +19,8 @@
 --                   textured (walls, risers, upper walls): texel =
 --                     WALL[slot][tex_col][min(v >> 16, 63)], slot = (tex_id
 --                     - 1) mod 8, slime (6) cycles slots 5, 8, 9, 10 with
---                     the animation frame; v += tex_step per row; color =
+--                     the animation frame, the exit switch (9) is slot 11;
+--                     v += tex_step per row; color =
 --                     LIGHT[span light][texel] (light type already applied)
 --                   floor/ceiling: rd = min(DD_MAX, (E * RINV(y)) >> 8),
 --                     E = eye distance from the span; w = pos + ((rd * ray)
@@ -61,6 +62,7 @@
 --                 spans for heights and ramps; per-row reciprocal ROM instead
 --                 of the per-frame divider table)
 -- Revision 2.20 - Plain signals instead of records; one-process state machine
+-- Revision 2.30 - Exit switch texture (wall texture 9, ROM slot 11)
 -- Additional Comments:
 --                 start_i is only taken while idle. Spans must have
 --                 y0 <= y1; the frame ends after 320 LAST spans.
@@ -150,7 +152,7 @@ architecture arch of column_rasterizer is
 	end component;
 
 	constant FIFO_BITS: natural := 4;
-	constant CREDITS: natural := 2 ** FIFO_BITS - 1; -- Output FIFO capacity (latency is 9)
+	constant CREDITS: natural := 2 ** FIFO_BITS - 1; -- Output FIFO capacity (issue to FIFO write is 10 clocks)
 
 	------------------------------------------------------------------
 	-- Control (one-process FSM)
@@ -196,7 +198,7 @@ architecture arch of column_rasterizer is
 	signal issue: std_logic;
 	signal pop: std_logic;
 	signal trow: unsigned(5 downto 0);
-	-- Slots 0..7 in wall_rom, 8..10 in anim_rom (one 11-slot ROM took 16 BRAM36);
+	-- Slots 0..7 in wall_rom, 8..11 in anim_rom (one 12-slot ROM took 16 BRAM36);
 	-- anim1 picks the ROM at S1
 	signal wall_addr: std_logic_vector(14 downto 0);
 	signal anim_addr: std_logic_vector(13 downto 0);
@@ -257,8 +259,8 @@ begin
 	issue <= '1' when ((ras_state = RAS_SPAN) and (credit /= 0)) else '0';
 	pop <= fifo_valid and pix_ready_i;
 
-	-- Descriptor fields; slime (texture 6) cycles through slots 5, 8, 9, 10,
-	-- every other texture uses slot (id - 1) mod 8
+	-- Descriptor fields; slime (texture 6) cycles through slots 5, 8, 9, 10, the exit
+	-- switch (texture 9) uses slot 11, every other texture slot (id - 1) mod 8
 	desc_tex <= unsigned(desc_i(DESC_TEX_HI downto DESC_TEX_LO));
 	desc_tex_m1 <= desc_tex - 1;
 	desc_y0 <= unsigned(desc_i(DESC_Y0_HI downto DESC_Y0_LO));
@@ -267,7 +269,9 @@ begin
 			to_unsigned(8, 4) when "01",
 			to_unsigned(9, 4) when "10",
 			to_unsigned(10, 4) when others;
-	desc_slot <= anim_slot when (desc_tex = 6) else '0' & desc_tex_m1(2 downto 0);
+	desc_slot <= anim_slot when (desc_tex = 6) else
+		to_unsigned(11, 4) when (desc_tex = 9) else
+		'0' & desc_tex_m1(2 downto 0);
 
 	process(clk_i, rst_i)
 	begin
@@ -392,7 +396,7 @@ begin
 	-- Any bit above 21 set means v >> 16 >= 64: clamp the row to 63
 	trow <= (others => '1') when (tex_v(31 downto 22) /= 0) else tex_v(21 downto 16);
 	wall_addr <= std_logic_vector(unsigned'(slot(2 downto 0) & tcol & trow));
-	-- Animation ROM (12,288 entries) only for slots 8..10; others read address 0, unused
+	-- Animation ROM (16,384 entries) only for slots 8..11; others read address 0, unused
 	anim_addr <= std_logic_vector(unsigned'(slot(1 downto 0) & tcol & trow)) when (slot(3) = '1') else
 		(others => '0');
 

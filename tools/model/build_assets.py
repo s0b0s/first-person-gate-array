@@ -10,18 +10,22 @@ Outputs:
     rtl/pkg/game_tables_pkg.vhd    actor state table, monster types, art frame table, DATA_ID
     rtl/pkg/text_pkg.vhd           the overlay's fixed strings
     rtl/render/wall_rom.vhd        8 wall textures, column-major, 32 KB
+    rtl/render/anim_rom.vhd        slime frames 1..3 and the exit switch (slots 8..11), 16 KB
+    rtl/render/sky_rom.vhd         sky, 256 x 64, column-major, 16 KB
     rtl/render/flat_rom.vhd        4 floor/ceiling flats, row-major, 16 KB
     rtl/render/light_rom.vhd       light table, 16 levels x 256 indices, 4 KB
     assets/levels/level<n>.txt     readable pictures of levels 1 to 3
     build/level<n>.bin             level items for the flash image (and level9.bin,
-                                   level10.bin: test maps for tb_game_core)
-    build/art.bin                  sprite art blob (tb_shooter_top preloads it into SRAM)
+                                   level10.bin, level11.bin: test maps for tb_game_core)
+    build/art.bin                  sprite art blob (the testbenches preload it into SRAM)
     sim/golden/divider.txt         divider operands and results (n d q)
     sim/golden/level1_tiles.txt    level 1 tile words, 4096 lines of 6 hex digits (tb_level_loader)
     sim/golden/ray4_*.txt, frame4_<k>.txt   renderer poses, spans and frames (golden4.py)
     sim/golden/game_trace.txt      frozen trace of game_seq.vhd, not regenerated
-    sim/golden/game2_trace.txt, game4_trace.txt, game4d_trace.txt, sprite*, overlay_cases,
-    frame_cases, mixer_case, system_trace   (golden2.py, golden4.py, system_session.py)
+    sim/golden/game2_trace.txt, game4_trace.txt, game4d_trace.txt, game5a_trace.txt,
+    game5b_trace.txt, sprite_cases, sprite4_cases, overlay_cases, frame_cases, mixer_case,
+    system_trace                   (golden2.py, golden4.py, golden5.py, system_session.py;
+                                   sprite_stress.txt comes from tools/model/sprite_stress.py)
 """
 
 import struct
@@ -100,7 +104,7 @@ def text_strings():
             ("TITLE_2", "A SHOOTER GAME IN HARDWARE - NO CPU"), ("PRESS", "PRESS SPACE OR FIRE"),
             ("END_0", "YOU WIN"), ("END_1", "THE BOSS IS DEAD AND THE BASE IS QUIET."),
             ("END_2", "THANK YOU FOR PLAYING."), ("PAUSED", "PAUSED"),
-            ("DIED", "YOU DIED - PRESS SPACE")]
+            ("DIED", "YOU DIED - PRESS SPACE OR FIRE")]
     return out
 
 
@@ -245,17 +249,18 @@ def main():
                            actors.FIRE_VEL, game_mod.SOUND_PRIORITY, table, actors.STATES.names,
                            data_id.data_id(blob, [make().binary() for make in level_mod.LEVELS]))
     export.text_pkg(ROOT / "rtl" / "pkg" / "text_pkg.vhd", text_strings())
-    # Two ROMs, not one 11-slot ROM on a 16-bit address: Vivado builds the whole 64 K
-    # address space of the latter (16 BRAM36 instead of 8 + 3)
+    # Two ROMs, not one 12-slot ROM on a 16-bit address: Vivado builds the whole 64 K
+    # address space of the latter (16 BRAM36 instead of 8 + 4)
     export.rom_entity(ROOT / "rtl" / "render" / "wall_rom.vhd", "wall_rom",
                       """Wall textures 1..8 (ROM slots 0..7): 64 x 64 palette indices,
                       column-major. Address = slot(14:12) & u(11:6) & v(5:0).""",
                       8 * 4096, [p for t in walls[:8] for p in t], 15)
     export.rom_entity(ROOT / "rtl" / "render" / "anim_rom.vhd", "anim_rom",
-                      """Animation frames 1..3 of the slime wall (ROM slots 8..10):
-                      64 x 64 palette indices, column-major.
+                      """Animation frames 1..3 of the slime wall (ROM slots 8..10) and
+                      the exit switch (wall texture 9, slot 11): 64 x 64 palette
+                      indices, column-major.
                       Address = (slot - 8)(13:12) & u(11:6) & v(5:0).""",
-                      3 * 4096, [p for t in walls[8:] for p in t], 14)
+                      4 * 4096, [p for t in walls[8:] for p in t], 14)
     export.rom_entity(ROOT / "rtl" / "render" / "flat_rom.vhd", "flat_rom",
                       """Floor and ceiling flats: 4 of 64 x 64 palette indices,
                       row-major. Address = flat(13:12) & v(11:6) & u(5:0).""",
@@ -287,6 +292,8 @@ def main():
     (ROOT / "build" / "level9.bin").write_bytes(level_mod.level_test().binary())
     golden5.write_alert_trace(GOLDEN / "game5a_trace.txt", assets)
     (ROOT / "build" / "level10.bin").write_bytes(level_mod.level_alert().binary())
+    golden5.write_boss_trace(GOLDEN / "game5b_trace.txt", assets)
+    (ROOT / "build" / "level11.bin").write_bytes(level_mod.level_boss().binary())
     n_sprite4 = golden4.write_sprite_cases(GOLDEN / "sprite4_cases.txt", records4,
                                            (100, 130, 400, 560, 700, 900, 1100, 1300),
                                            walls, flats, lights, blob, table)

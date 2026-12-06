@@ -13,11 +13,12 @@
 --                 (port B writes) and returns its start pose.
 --                 Game data at FLASH_DATA_BASE (tools/flash_image/
 --                 make_gamedata.py), little endian: 0..7 "FPGADATA",
---                 8..9 version, 10..11 entry count N, then N 12-byte
---                 entries (u32 id, u32 offset from image start, u32
---                 length). A level item (12,298 bytes) is 4096 3-byte tile
---                 words (index y * 64 + x), start x and y (u32, Q6.16) and
---                 start angle (u16).
+--                 8..9 data ID (not checked here), 10..11 entry count N,
+--                 then N 12-byte entries (u32 id, u32 offset from image
+--                 start, u32 length). The first 12,298 bytes of a level
+--                 item are read: 4096 3-byte tile words (index y * 64 + x),
+--                 start x and y (u32, Q6.16) and start angle (u16); the
+--                 actor records after them are not used.
 --                 Three flash_reader requests: header (check magic),
 --                 directory (find id), level item (every third byte
 --                 writes a tile word). Bad magic, N = 0 or a missing id
@@ -160,7 +161,7 @@ begin
 								magic_ok <= '0';
 							end if;
 						elsif (idx = 10) then
-							-- Entry count N, little endian (bytes 8 and 9 are the version)
+							-- Entry count N, little endian (bytes 8 and 9 are the data ID, not checked here)
 							count_n(7 downto 0) := unsigned(data_i);
 						elsif (idx = 11) then
 							count_n(15 downto 8) := unsigned(data_i);

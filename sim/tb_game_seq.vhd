@@ -10,9 +10,9 @@
 -- Target Devices: Simulation only (Vivado xsim)
 -- Tool versions:  Vivado 2025.1 xsim, VHDL-2008
 -- Description:    Self-checking testbench for game_seq against the golden
---                 trace sim/golden/game_trace.txt (tools/model/game.py, 897
---                 frames of door, wall-slide, strafe and turn moves) on level 1
---                 (map_init_pkg, 1-clock read RAM). Each frame: frame_start,
+--                 trace sim/golden/game_trace.txt (frozen, no longer
+--                 regenerated; 897 frames of door, wall-slide, strafe and turn
+--                 moves) on the flat maze (map_init_pkg, 1-clock read RAM). Each frame: frame_start,
 --                 the snapshot 2 clocks later, wait for render_start, then
 --                 compare position, angle, every door's state, timer and open
 --                 amount (x, y when active), and the packing of doors_o.
@@ -112,7 +112,7 @@ begin
 			door_timer_o => door_timer
 		);
 
-	-- Level 1 map, one clock of read latency like the BRAM
+	-- Flat maze map (MAZE_TILES), one clock of read latency like the BRAM
 	process(clk)
 	begin
 		if rising_edge(clk) then

@@ -12,7 +12,8 @@
 -- Description:    Self-checking testbench for overlay against
 --                 tools/model/overlay.py. For each case of
 --                 sim/golden/overlay_cases.txt (title, briefing, playing,
---                 message, automap, paused, dead, debug, keys, score, ending)
+--                 message, automap, paused, dead, debug, keys, key markers on
+--                 the minimap, the automap and hidden, score, ending)
 --                 it loads the tile map and seen bits into 1-clock RAMs, packs
 --                 the HUD, key and debug inputs, runs the overlay over base
 --                 image B and compares the result with image E (written pixels
@@ -22,7 +23,7 @@
 --                 latency); the pixel port is ready READY_PCT percent of clocks.
 --                 Checks per case: image, buffer bit of every write, one
 --                 done_o. Prints the clocks per case.
---                 Run from build/sim_overlay (paths are relative to it).
+--                 Paths are relative to the run directory (scripts/run_sim.py).
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
 --                 IEEE.math_real, std.textio, tb_pkg, overlay, overlay_bcd,
@@ -394,7 +395,7 @@ begin
 					end if;
 				end loop;
 			end loop;
-			-- A keys on the floor: kind (6 blue, 7 red), tile x, tile y
+			-- A keys on the floor: kind (5 blue, 6 red; actors.I_KEY1, I_KEY2), tile x, tile y
 			readline(gf, l);
 			read(l, c);
 			read(l, nkeys);
@@ -404,7 +405,7 @@ begin
 				read(l, kx);
 				read(l, ky);
 				-- Each key field: present bit, then tile x (6 bits), then tile y (6 bits)
-				if (kind = 6) then
+				if (kind = 5) then
 					kp(KEYPOS_BLUE) := '1';
 					kp(KEYPOS_BLUE + 6 downto KEYPOS_BLUE + 1) := std_logic_vector(to_unsigned(kx, 6));
 					kp(KEYPOS_BLUE + 12 downto KEYPOS_BLUE + 7) := std_logic_vector(to_unsigned(ky, 6));

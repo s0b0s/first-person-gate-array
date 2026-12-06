@@ -1,9 +1,10 @@
 """Procedural textures (original art): 64 x 64 palette indices from integer hashes, so
 the output is the same on every machine and Python version.
 
-Wall textures (tile wall_tex 1..8):
+Wall textures (tile wall_tex 1..9):
     1 brick    2 stone blocks    3 wood planks    4 metal panels
     5 tech panel with lights     6 green slime stone    7 blue tiles    8 door
+    9 exit switch (ROM slot 11)
     ROM slots 8..10: slime frames 1..3; texture 6 cycles through slots
     5, 8, 9, 10 (render.wall_texture_index), the drips sliding down 4 rows per frame
 Flats (floor_tex / ceil_tex 0..3):
@@ -106,7 +107,9 @@ def tech():
             if 12 <= u < 52 and 20 <= v < 44:
                 b = 3 + noise(u, v, 12, 1)
                 t[v][u] = shade(STEEL, b)
-                if v in (26, 32, 38) and 16 <= u < 48 and (u // 4) % 2 == 0:
+                # Three rows of lights, 2 texels tall (thin lines vanish at a distance),
+                # 4 wide with 4-texel gaps, centered in the panel: u 18..45, v 25..38
+                if v in (25, 26, 31, 32, 37, 38) and 18 <= u < 46 and ((u - 18) // 4) % 2 == 0:
                     t[v][u] = shade(GREEN, 13 + noise(u, v, 13, 2))
     return t
 
@@ -149,6 +152,28 @@ def door():
                 ramp, b = YELLOW, 12  # handle
             t[v][u] = shade(ramp, b)
     return t
+
+
+def exit_switch():
+    """The exit switch (wall texture 9, only on exit switch tiles): a yellow and black hazard
+    frame around a dark panel with a big red push button in a steel ring. Stored mirrored:
+    every wall face shows its texture with u running from right to left (render.hit_tex_col),
+    so the button's highlight lands at its top left on screen."""
+    t = [[shade(STEEL, 4)] * SIZE for _ in range(SIZE)]
+    for v in range(SIZE):
+        for u in range(SIZE):
+            if u < 5 or u >= 59 or v < 5 or v >= 59:
+                # Diagonal stripes, 4 texels wide
+                t[v][u] = shade(YELLOW, 13) if ((u + v) // 4) % 2 == 0 else shade(GRAY, 1)
+            # Button in the middle of the panel, (31.5, 31.5)
+            d = (u - 31.5) ** 2 + (v - 31.5) ** 2
+            if d <= 11.5 ** 2:
+                t[v][u] = shade(STEEL, 6 if d > 10 ** 2 else 10)
+            if d <= 8.5 ** 2:
+                t[v][u] = shade(RED, 9 if d > 7.5 ** 2 else 13)
+            if (u - 28.5) ** 2 + (v - 28.5) ** 2 <= 2.0 ** 2:
+                t[v][u] = shade(RED, 15)                        # its highlight, top left
+    return [row[::-1] for row in t]
 
 
 def floor_tiles():
@@ -221,10 +246,10 @@ def sky():
 
 
 def wall_textures():
-    """List of 11 textures, each a flat list in column-major order (u * 64 + v): the 8 wall
-    textures (ROM slots 0..7), then slime frames 1..3 (slots 8..10)."""
+    """List of 12 textures, each a flat list in column-major order (u * 64 + v): the 8 wall
+    textures (ROM slots 0..7), slime frames 1..3 (slots 8..10), the exit switch (slot 11)."""
     out = []
-    for f in WALLS + [lambda: slime(1), lambda: slime(2), lambda: slime(3)]:
+    for f in WALLS + [lambda: slime(1), lambda: slime(2), lambda: slime(3), exit_switch]:
         t = f()
         out.append([t[v][u] for u in range(SIZE) for v in range(SIZE)])
     return out

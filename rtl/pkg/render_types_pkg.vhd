@@ -34,7 +34,7 @@ package render_types_pkg is
 	-- Frame registers
 	constant POS_BITS: natural := 22; -- Q6.16
 	constant ANGLE_BITS: natural := 10;
-	constant EYE_BITS: natural := 7; -- 0..64
+	constant EYE_BITS: natural := 7; -- 0..127 (floor + eye, render_pkg EYE_MAX)
 
 	-- Door table: 8 entries of 19 bits, entry k at bits 19k + 18 .. 19k
 	constant DOOR_BITS: natural := 19;
@@ -111,7 +111,7 @@ package render_types_pkg is
 	constant SPR_X_HI: natural := 20;
 	constant SPR_Y_LO: natural := 21; -- 36:21 y, Q6.10
 	constant SPR_Y_HI: natural := 36;
-	constant SPR_FRAME_LO: natural := 37; -- 44:37 art frame 0..57 (FRAME_TABLE)
+	constant SPR_FRAME_LO: natural := 37; -- 44:37 art frame 0..56 (FRAME_TABLE)
 	constant SPR_FRAME_HI: natural := 44;
 	constant SPR_LIGHT_LO: natural := 45; -- 48:45 tile light
 	constant SPR_LIGHT_HI: natural := 48;

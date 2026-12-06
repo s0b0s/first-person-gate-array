@@ -36,8 +36,8 @@
 --                                  then each sleeping, living, non-ambush
 --                                  monster in LOOK in a reached cell wakes
 --                     7 CORE_ACT_* actors 0..31 (LOOK, CHASE, FLY, timers)
---                     8 CORE_DOORS door table, then CORE_WORLD (boss timer,
---                                  flashes, message timer, death check)
+--                     8 CORE_DOORS door table, then CORE_WORLD (flashes,
+--                                  message timer, death check)
 --                   CORE_END   sprite table (one map read per active actor
 --                              for its light) into the back half of the
 --                              sprite RAM; key positions
@@ -95,6 +95,9 @@
 --                 63)
 -- Revision 3.10 - Plain signals instead of records; one-process state machine
 -- Revision 3.20 - Rifle (weapon 3, item kind 8); next / previous weapon
+-- Revision 3.30 - The Boss's death gives the blue key instead of ending the level
+-- Revision 3.40 - No health bonus: item kinds 0 medikit .. 7 rifle, messages
+--                 renumbered to match
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -123,7 +126,7 @@ entity game_core is
 		-- Frame
 		frame_start_i: in std_logic; -- Pulse from the buffer manager
 		snapshot_i: in std_logic_vector(SNAP_BITS - 1 downto 0); -- Input snapshot
-		snapshot_valid_i: in std_logic; -- Pulse, 2 clocks after frame_start_i
+		snapshot_valid_i: in std_logic; -- Pulse, a few clocks after frame_start_i (through the replay unit)
 		-- Tile map port B (1-clock read), used only while busy_o
 		map_addr_o: out std_logic_vector(11 downto 0); -- y & x
 		map_we_o: out std_logic;
@@ -193,7 +196,6 @@ architecture arch of game_core is
 	constant DOOR_STAY: natural := 180; -- Frames a door stays open (3 s)
 	constant DOOR_RETRY: natural := 30; -- Extra frames when something is in the doorway
 	constant MSG_TIME: natural := 120; -- Frames a message shows (2 s)
-	constant BOSS_TIME: natural := 180; -- Frames from the boss's death to the level end
 	constant LEVELS: natural := 3;
 	-- Heights (units, 64 per tile): step-up limit, player and monster headroom (both 40), gravity
 	constant STEP_MAX: natural := 24;
@@ -233,13 +235,13 @@ architecture arch of game_core is
 	constant ST_EXPL_A: natural := 47;
 	constant ST_ITEM_IDLE: natural := 50;
 	constant FOREVER: natural := 63; -- Timer value that never counts down
-	constant I_BULLETS: natural := 3; -- Item kind a dead grunt drops
-	constant I_SHOTGUN: natural := 5;
-	constant I_KEY1: natural := 6;
-	constant I_KEY2: natural := 7;
-	constant I_RIFLE: natural := 8;
+	constant I_BULLETS: natural := 2; -- Item kind a dead grunt drops
+	constant I_SHOTGUN: natural := 4;
+	constant I_KEY1: natural := 5;
+	constant I_KEY2: natural := 6;
+	constant I_RIFLE: natural := 7;
 	constant ITEM_BASE: natural := 38; -- art.py: first item / effect frame
-	constant WEAPON_BASE: natural := 51; -- art.py: first weapon frame
+	constant WEAPON_BASE: natural := 50; -- art.py: first weapon frame
 
 	-- Actor word flag bits (game_pkg ACTOR_FLAGS_*, plus ambush bit 63)
 	constant ACTOR_ACTIVE: natural := ACTOR_FLAGS_LO;
@@ -431,6 +433,7 @@ architecture arch of game_core is
 	signal off: signed(5 downto 0) := (others => '0'); -- Peek offset -16..16
 	signal cam_x, cam_y: pos_t := (others => '0');
 	signal keys: unsigned(1 downto 0) := (others => '0');
+	signal drops: unsigned(1 downto 0) := "00"; -- Grunt weapon drops this level: 0 rifle, 1 shotgun
 	signal cooldown: unsigned(5 downto 0) := (others => '0');
 	signal flash: unsigned(2 downto 0) := (others => '0');
 	signal dflash: unsigned(3 downto 0) := (others => '0'); -- damage_flash
@@ -443,7 +446,6 @@ architecture arch of game_core is
 	signal t_frames, t_sec: unsigned(5 downto 0) := (others => '0');
 	signal t_min: unsigned(6 downto 0) := (others => '0');
 	signal lfsr: unsigned(15 downto 0) := (others => '0');
-	signal boss_timer: unsigned(7 downto 0) := (others => '0');
 	signal level_done: std_logic := '0';
 	signal dead_timer: unsigned(5 downto 0) := (others => '0'); -- Saturates at 63 (only "> 30" matters)
 	signal automap: std_logic := '0';
@@ -634,7 +636,7 @@ architecture arch of game_core is
 	signal pcell, use_cell, nb_cell: unsigned(11 downto 0);
 	signal box_x0, box_x1, box_y0, box_y1: pos_t;
 	signal da_hp: signed(12 downto 0);
-	signal arm_21, arm_save: unsigned(9 downto 0);
+	signal arm_save: unsigned(9 downto 0);
 	-- Tile word map_data_i
 	signal map_sp: natural range 0 to 7;
 	signal map_floor: unsigned(5 downto 0);
@@ -868,7 +870,7 @@ begin
 	waddr <= cw when (core_state = CORE_CRC_W) else unsigned(state_addr_i);
 
 	process(waddr, flow, level, px, py, angle, eye, z, vz, off, pl_health, pl_armor, pl_bullets, pl_shells,
-		pl_weapons, pl_weapon, keys, cooldown, kills, items, secrets, lfsr, door_x, door_y, door_amt,
+		pl_weapons, pl_weapon, keys, drops, cooldown, kills, items, secrets, lfsr, door_x, door_y, door_amt,
 		door_state, door_timer, aram_q2)
 		variable dw: natural range 0 to 39; -- Door word: entry dw / 5, field dw mod 5
 	begin
@@ -905,6 +907,7 @@ begin
 				word(1 downto 0) <= std_logic_vector(pl_weapon);
 			when 13 =>
 				word(1 downto 0) <= std_logic_vector(keys);
+				word(3 downto 2) <= std_logic_vector(drops);
 			when 14 =>
 				word(5 downto 0) <= std_logic_vector(cooldown);
 			when 15 =>
@@ -1038,14 +1041,13 @@ begin
 			end if;
 		end loop;
 	end process;
-	-- Item kinds 0, 1 health, 2 armor, 3 bullets, 4 shells: taken only below
-	-- the cap; 5 shotgun, 6 and 7 keys, 8 rifle: always
-	took <= '1' when ((((q_kind = 0) or (q_kind = 1)) and (pl_health < 100)) or ((q_kind = 2) and (pl_armor < 100)) or
-		((q_kind = 3) and (pl_bullets < 200)) or ((q_kind = 4) and (pl_shells < 50)) or (q_kind >= 5)) else '0';
+	-- Item kinds 0 medikit, 1 armor, 2 bullets, 3 shells: taken only below
+	-- the cap; 4 shotgun, 5 and 6 keys, 7 rifle: always
+	took <= '1' when (((q_kind = 0) and (pl_health < 100)) or ((q_kind = 1) and (pl_armor < 100)) or
+		((q_kind = 2) and (pl_bullets < 200)) or ((q_kind = 3) and (pl_shells < 50)) or (q_kind >= 4)) else '0';
 	da_hp <= signed(resize(q_health, 13)) - signed(resize(hdmg, 13)); -- Signed: overkill goes below 0
-	-- Armor takes (dmg * 21) >> 6 (21 = 16 + 4 + 1), at most what is left of it
-	arm_21 <= shift_right(shift_left(resize(dmg, 10), 4) + shift_left(resize(dmg, 10), 2) + resize(dmg, 10), 6);
-	arm_save <= resize(pl_armor, 10) when (arm_21 > pl_armor) else arm_21;
+	-- Armor takes the damage first: min(dmg, armor)
+	arm_save <= resize(pl_armor, 10) when (resize(dmg, 10) > resize(pl_armor, 10)) else resize(dmg, 10);
 
 	-- Tile word on map_data_i: Game.solid() (wall unless a fully open door,
 	-- specials 1..3), heights (floor_h * 8, 64 - ceil_h * 8) and Game.blocks()
@@ -1177,6 +1179,7 @@ begin
 			cam_x <= (others => '0');
 			cam_y <= (others => '0');
 			keys <= (others => '0');
+			drops <= (others => '0');
 			cooldown <= (others => '0');
 			flash <= (others => '0');
 			dflash <= (others => '0');
@@ -1194,7 +1197,6 @@ begin
 			t_sec <= (others => '0');
 			t_min <= (others => '0');
 			lfsr <= (others => '0');
-			boss_timer <= (others => '0');
 			level_done <= '0';
 			dead_timer <= (others => '0');
 			automap <= '0';
@@ -1368,6 +1370,7 @@ begin
 						cam_x <= signed(resize(unsigned(start_x_i), 24));
 						cam_y <= signed(resize(unsigned(start_y_i), 24));
 						keys <= (others => '0');
+						drops <= (others => '0');
 						cooldown <= (others => '0');
 						flash <= (others => '0');
 						dflash <= (others => '0');
@@ -1385,7 +1388,6 @@ begin
 						t_sec <= (others => '0');
 						t_min <= (others => '0');
 						lfsr <= x"ACE1" xor ("000000" & level & x"00"); -- Seed 0xACE1 ^ (level << 8)
-						boss_timer <= (others => '0');
 						level_done <= '0';
 						dead_timer <= (others => '0');
 						automap <= '0';
@@ -1762,44 +1764,38 @@ begin
 					if (hit_pick = '1') then
 						case q_kind is
 							when 0 =>
-								if (pl_health < 90) then
-									pl_health <= pl_health + 10;
-								else
-									pl_health <= to_unsigned(100, 8);
-								end if;
-							when 1 =>
 								if (pl_health < 75) then
 									pl_health <= pl_health + 25;
 								else
 									pl_health <= to_unsigned(100, 8);
 								end if;
-							when 2 =>
+							when 1 =>
 								if (pl_armor < 100) then
 									pl_armor <= to_unsigned(100, 8);
 								end if;
-							when 3 =>
-								if (pl_bullets < 190) then
-									pl_bullets <= pl_bullets + 10;
+							when 2 =>
+								if (pl_bullets < 180) then
+									pl_bullets <= pl_bullets + 20;
 								else
 									pl_bullets <= to_unsigned(200, 8);
 								end if;
+							when 3 =>
+								if (pl_shells < 40) then
+									pl_shells <= pl_shells + 10;
+								else
+									pl_shells <= to_unsigned(50, 6);
+								end if;
 							when 4 =>
-								if (pl_shells < 46) then
-									pl_shells <= pl_shells + 4;
+								pl_weapons <= pl_weapons or "010";
+								pl_weapon <= "10";
+								if (pl_shells < 40) then
+									pl_shells <= pl_shells + 10;
 								else
 									pl_shells <= to_unsigned(50, 6);
 								end if;
 							when 5 =>
-								pl_weapons <= pl_weapons or "010";
-								pl_weapon <= "10";
-								if (pl_shells < 42) then
-									pl_shells <= pl_shells + 8;
-								else
-									pl_shells <= to_unsigned(50, 6);
-								end if;
-							when 6 =>
 								keys <= keys or "01";
-							when 7 =>
+							when 6 =>
 								keys <= keys or "10";
 							when I_RIFLE =>
 								pl_weapons <= pl_weapons or "100";
@@ -1820,9 +1816,9 @@ begin
 							aram_wdata(ACTOR_ACTIVE) <= '0';
 							items <= items + 1;
 							pflash <= to_unsigned(6, 3);
-							-- ITEM_MSG[kind]: kind + 1, the rifle's message is 12
+							-- ITEM_MSG[kind]: kind + 1, except the rifle (kind 7), whose message is 11
 							if (q_kind = I_RIFLE) then
-								msg <= to_unsigned(12, 4);
+								msg <= to_unsigned(11, 4); -- M_RIFLE
 							else
 								msg <= to_unsigned(q_kind + 1, 4);
 							end if;
@@ -1863,7 +1859,7 @@ begin
 					core_state <= CORE_USE;
 					if (map_sp = SPECIAL_PUSHWALL) then
 						secrets <= secrets + 1;
-						msg <= to_unsigned(11, 4); -- M_SECRET
+						msg <= to_unsigned(10, 4); -- M_SECRET
 						msg_timer <= to_unsigned(MSG_TIME, 7);
 					elsif ((map_sp = SPECIAL_TOXIC) and (t_frames(4 downto 0) = 0)) then
 						dmg <= to_unsigned(5, 6);
@@ -1896,9 +1892,9 @@ begin
 								core_state <= CORE_UDOOR;
 							else
 								if (map_sp = SPECIAL_LOCKED1) then
-									msg <= to_unsigned(9, 4); -- M_NEED1
+									msg <= to_unsigned(8, 4); -- M_NEED1
 								else
-									msg <= to_unsigned(10, 4); -- M_NEED2
+									msg <= to_unsigned(9, 4); -- M_NEED2
 								end if;
 								msg_timer <= to_unsigned(MSG_TIME, 7);
 								snd_id <= to_unsigned(SND_NOWAY, 5);
@@ -2487,12 +2483,6 @@ begin
 					end if;
 
 				when CORE_WORLD =>
-					if (boss_timer > 0) then
-						boss_timer <= boss_timer - 1;
-						if (boss_timer = 1) then
-							level_done <= '1';
-						end if;
-					end if;
 					if (dflash > 0) then
 						dflash <= dflash - 1;
 					end if;
@@ -2508,7 +2498,7 @@ begin
 					if (pl_health = 0) then
 						flow <= FL_DEAD;
 						dead_timer <= (others => '0');
-					elsif ((level_done = '1') or (boss_timer = 1)) then -- level_done after this clock
+					elsif (level_done = '1') then
 						flow <= FL_SCORE;
 					end if;
 					core_state <= CORE_END;
@@ -3017,7 +3007,10 @@ begin
 							a_solid <= '0';
 							kills <= kills + 1;
 							if (a_typ = T_BOSS) then
-								boss_timer <= to_unsigned(BOSS_TIME, 8);
+								-- The Boss carries the blue key (the door to the exit switch)
+								keys <= keys or "01";
+								msg <= to_unsigned(6, 4); -- M_KEY1
+								msg_timer <= to_unsigned(MSG_TIME, 7);
 							end if;
 							snd_id <= to_unsigned(SND_DEATH, 5);
 							snd_ret <= CORE_A_DIE2;
@@ -3071,12 +3064,22 @@ begin
 					end if;
 
 				when CORE_A_DIE2 =>
-					-- A grunt drops a box of bullets
+					-- A grunt drops the rifle while the player has none and none has
+					-- dropped this level, then the shotgun the same way, else a box of
+					-- bullets (Game.grunt_drop)
 					core_state <= en_ret;
 					if (a_typ = T_GRUNT) then
 						sp_type <= to_unsigned(T_ITEM, 3);
 						sp_state <= to_unsigned(ST_ITEM_IDLE, 7);
-						sp_health <= to_unsigned(I_BULLETS, 12);
+						if ((pl_weapons(2) = '0') and (drops(0) = '0')) then
+							sp_health <= to_unsigned(I_RIFLE, 12);
+							drops(0) <= '1';
+						elsif ((pl_weapons(1) = '0') and (drops(1) = '0')) then
+							sp_health <= to_unsigned(I_SHOTGUN, 12);
+							drops(1) <= '1';
+						else
+							sp_health <= to_unsigned(I_BULLETS, 12);
+						end if;
 						sp_ret <= en_ret;
 						core_state <= CORE_SPAWN;
 					end if;

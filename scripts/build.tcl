@@ -55,7 +55,7 @@ synth_design -top $top -part $part
 write_checkpoint -force [file join $out ${top}_synth.dcp]
 report_utilization -file [file join $out ${top}_utilization_synth.rpt]
 
-# Timing-driven directives: at 65 % LUT use several paths are within tens of ps of 10 ns;
+# Timing-driven directives: several paths are within tens of ps of 10 ns;
 # the default strategy missed by up to 0.06 ns
 opt_design
 place_design -directive ExtraTimingOpt

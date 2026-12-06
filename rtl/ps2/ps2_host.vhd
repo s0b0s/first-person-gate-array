@@ -14,7 +14,7 @@
 --                   '1' (idle bus, no false edge after configuration)
 --                 - glitch filter: sampled every SAMPLE_CYCLES (1 MHz),
 --                   a new level needs 4 equal samples in a row; both
---                   lines are delayed alike by 4 to 5 us, far below a
+--                   lines are delayed alike by 3 to 4 us, far below a
 --                   30 us half bit
 --                 - filtered clock falling edges drive ps2_rx and
 --                   ps2_tx; the receiver is off while transmitting

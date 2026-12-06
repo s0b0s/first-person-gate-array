@@ -1586,8 +1586,8 @@ begin
 			tx_count_o => tx_count
 		);
 
-	-- Status words (UART register n = word n); 0..24 as in game_top, with the
-	-- camera (used by frame capture) in words 1..3
+	-- Status words (UART register n = word n); 0..24 as in game_top, except words 1..3
+	-- (camera, used by frame capture) and 7 (art copy and level load)
 	values(0 * 32 + 31 downto 0 * 32) <= BUILD_ID;
 	values(1 * 32 + 31 downto 1 * 32) <= "0000000000" & cam_x; -- Camera x, Q6.16
 	values(2 * 32 + 31 downto 2 * 32) <= "0000000000" & cam_y; -- Camera y, Q6.16

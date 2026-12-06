@@ -16,7 +16,7 @@ One PLAYING frame, in this order (the RTL matches it, every random() call includ
   5. use: door / locked door / exit switch 0.75 tile ahead
   6. weapon: select, cooldown, fire (hitscan against the last frame's spans)
   7. actors 0..31 in index order (actions, timers, fireballs); spawned actors take free slots
-  8. doors; boss timer; flash and message timers; death check
+  8. doors; flash and message timers; death check
 random(): a 16-bit LFSR (x^16 + x^15 + x^13 + x^4 + 1) advanced once per call, returning the
 low 8 bits; seeded with 0xACE1 xor (level << 8) at each level load.
 """
@@ -50,10 +50,9 @@ MAX_SOUNDS = 4
 SOUND_PRIORITY = [5, 6, 3, 3, 4, 7, 6, 9, 5, 5, 5, 6, 5, 4, 6, 7, 3, 8]
 
 # Messages (string ids in overlay.py)
-M_NONE, M_HEALTH, M_MEDIKIT, M_ARMOR, M_BULLETS, M_SHELLS, M_SHOTGUN, M_KEY1, M_KEY2, \
-    M_NEED1, M_NEED2, M_SECRET, M_RIFLE = range(13)
-ITEM_MSG = [M_HEALTH, M_MEDIKIT, M_ARMOR, M_BULLETS, M_SHELLS, M_SHOTGUN, M_KEY1, M_KEY2,
-            M_RIFLE]
+M_NONE, M_MEDIKIT, M_ARMOR, M_BULLETS, M_SHELLS, M_SHOTGUN, M_KEY1, M_KEY2, M_NEED1, \
+    M_NEED2, M_SECRET, M_RIFLE = range(12)
+ITEM_MSG = [M_MEDIKIT, M_ARMOR, M_BULLETS, M_SHELLS, M_SHOTGUN, M_KEY1, M_KEY2, M_RIFLE]
 
 
 def sext(v, bits):
@@ -170,6 +169,7 @@ class Game:
         self.vz = 0
         self.cam_x, self.cam_y = self.px, self.py
         self.keys = 0
+        self.drops = 0              # weapons a Grunt has dropped this level: 1 rifle, 2 shotgun
         self.cooldown = self.flash = 0
         self.damage_flash = self.pickup_flash = 0
         self.msg, self.msg_timer = M_NONE, 0
@@ -180,7 +180,6 @@ class Game:
         self.total_secrets = sum(1 for t in self.tiles if (t >> 14) & 7 == level_mod.SP_SECRET)
         self.t_frames = self.t_sec = self.t_min = 0
         self.lfsr = 0xACE1 ^ (n << 8)
-        self.boss_timer = 0
         self.level_done = False
         self.dead_timer = 0
         self.automap = False
@@ -296,10 +295,9 @@ class Game:
         p = self.player
         if p.health <= 0:
             return
+        # Armor takes the damage first; only what it cannot take reaches health
         if p.armor > 0:
-            saved = (dmg * 21) >> 6
-            if saved > p.armor:
-                saved = p.armor
+            saved = min(dmg, p.armor)
             p.armor -= saved
             dmg -= saved
         p.health -= dmg
@@ -461,13 +459,28 @@ class Game:
             self.kills += 1
             self.sound(p.death_sound, a)
             if a.type == A.GRUNT:
-                self.spawn(a.x, a.y, A.ITEM, A.STATES.key[(A.ITEM, "idle")], A.I_BULLETS, 1)
+                self.spawn(a.x, a.y, A.ITEM, A.STATES.key[(A.ITEM, "idle")], self.grunt_drop(), 1)
             if a.type == A.BOSS:
-                self.boss_timer = 180
+                # The Boss carries the blue key: its death opens the way to the exit switch
+                self.keys |= 1
+                self.message(M_KEY1)
         elif act == A.A_EXPLODE:
             self.sound(A.S_EXPLODE, a)
         elif act == A.A_REMOVE:
             a.active = False
+
+    def grunt_drop(self):
+        """What a dying Grunt drops: the rifle while the player has none and none has dropped
+        this level, then the shotgun the same way, else a box of bullets. So the weapons are
+        earned from the first Grunts killed, not found lying on the floor."""
+        p = self.player
+        if not p.weapons & 4 and not self.drops & 1:
+            self.drops |= 1
+            return A.I_RIFLE
+        if not p.weapons & 2 and not self.drops & 2:
+            self.drops |= 2
+            return A.I_SHOTGUN
+        return A.I_BULLETS
 
     def damage_actor(self, i, dmg):
         a = self.actors[i]
@@ -579,6 +592,7 @@ class Game:
                 self.sound(A.S_SHOTGUN, None)
                 for col in SHOTGUN_COLS:
                     self.hitscan(col, spans, zwall, 5 * (1 + (self.random() & 3)))
+                self.alert()                # every shot wakes monsters, as in the RTL
             elif p.weapon == 3 and p.bullets > 0:
                 p.bullets -= 1
                 self.cooldown, self.flash = COOLDOWN[3], 4
@@ -629,10 +643,7 @@ class Game:
         p = self.player
         kind = a.health
         took = True
-        if kind == A.I_HEALTH:
-            took = p.health < MAX_HEALTH
-            p.health = min(MAX_HEALTH, p.health + 10)
-        elif kind == A.I_MEDIKIT:
+        if kind == A.I_MEDIKIT:
             took = p.health < MAX_HEALTH
             p.health = min(MAX_HEALTH, p.health + 25)
         elif kind == A.I_ARMOR:
@@ -640,14 +651,14 @@ class Game:
             p.armor = max(p.armor, 100)
         elif kind == A.I_BULLETS:
             took = p.bullets < MAX_BULLETS
-            p.bullets = min(MAX_BULLETS, p.bullets + 10)
+            p.bullets = min(MAX_BULLETS, p.bullets + 20)
         elif kind == A.I_SHELLS:
             took = p.shells < MAX_SHELLS
-            p.shells = min(MAX_SHELLS, p.shells + 4)
+            p.shells = min(MAX_SHELLS, p.shells + 10)
         elif kind == A.I_SHOTGUN:
             p.weapons |= 2
             p.weapon = 2
-            p.shells = min(MAX_SHELLS, p.shells + 8)
+            p.shells = min(MAX_SHELLS, p.shells + 10)
         elif kind == A.I_RIFLE:
             p.weapons |= 4
             p.weapon = 3
@@ -798,10 +809,6 @@ class Game:
             self.actor_step(i)
         # 8. World
         self.update_doors()
-        if self.boss_timer > 0:
-            self.boss_timer -= 1
-            if self.boss_timer == 0:
-                self.level_done = True
         if self.damage_flash > 0:
             self.damage_flash -= 1
         if self.pickup_flash > 0:
@@ -887,7 +894,7 @@ class Game:
         p = self.player
         w = [self.flow, self.level, self.px, self.py, self.angle,
              self.eye | (self.z << 8) | (self.vz << 16), self.off & 0xFF,
-             p.health, p.armor, p.bullets, p.shells, p.weapons, p.weapon, self.keys,
+             p.health, p.armor, p.bullets, p.shells, p.weapons, p.weapon, self.keys | self.drops << 2,
              self.cooldown, self.kills, self.items, self.secrets, self.lfsr]
         for d in self.doors:
             w += [d.x, d.y, d.open, d.state, d.timer]

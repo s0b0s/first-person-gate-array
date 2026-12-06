@@ -75,6 +75,8 @@ CEIL, FLOOR, WALL = 0, 1, 2
 SKY_W = 256
 SLIME_TEX = 6
 SLIME_SLOTS = (5, 8, 9, 10)
+EXIT_TEX = 9                 # the exit switch's wall texture (level.SWITCH_TEX)
+EXIT_SLOT = 11
 
 SIN = [int(round(math.sin(2 * math.pi * a / 1024) * 65536)) for a in range(1024)]
 COS = [SIN[(a + 256) & 1023] for a in range(1024)]
@@ -418,9 +420,12 @@ def column(fr, x, tiles):
 
 
 def wall_texture_index(tex_id, anim=0):
-    """Texture ROM slot of wall texture id 1..15 (8 textures; slime animates over 4 slots)."""
+    """Texture ROM slot of wall texture id 1..15 (8 textures, slots 0..7; slime animates over
+    4 slots; the exit switch, texture 9, is slot 11)."""
     if tex_id == SLIME_TEX:
         return SLIME_SLOTS[anim & 3]
+    if tex_id == EXIT_TEX:
+        return EXIT_SLOT
     return (tex_id - 1) & 7
 
 

@@ -11,7 +11,7 @@
 -- Tool versions:  Vivado 2025.1, VHDL-93
 -- Description:    Flash check: after reset and on every start_i pulse,
 --                 reads the 3-byte JEDEC ID and the first 8 bytes at
---                 0x220000 (a test pattern from the flash image builder)
+--                 0x220000 (the game-data image's "FPGADATA" magic)
 --                 through flash_reader, and holds them for the bring-up
 --                 page.
 --                 Clock domain: clk_i (system).

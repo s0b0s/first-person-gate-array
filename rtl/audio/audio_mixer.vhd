@@ -319,7 +319,7 @@ begin
 						end if;
 					end if;
 
-				-- Directory header: "FPGADATA", version, entry count
+				-- Directory header: "FPGADATA", data ID, entry count
 				when FILL_HDR_REQ =>
 					f_req_valid <= '1';
 					f_req_addr <= to_unsigned(FLASH_DATA_BASE, 24);

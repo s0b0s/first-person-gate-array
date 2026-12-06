@@ -8,7 +8,9 @@ keyboard and mouse interface and sound are all state machines and memories writt
 
 Walk through a textured 3D maze, open doors, collect keys, health, ammo and weapons, and fight
 monsters that see you, chase you and shoot back with a pistol, a shotgun and an automatic
-rifle. Three levels, the last ending with a boss.
+rifle (the first two Grunts you defeat drop the rifle and the shotgun). Armor takes damage
+before health. Three levels; in the last, the boss carries the blue key to the room with the
+final exit switch.
 Each level has floor and ceiling heights, steps, ramps and pits, flickering and glowing
 lights, outdoor areas with a sky, and animated slime walls. Gunfire wakes monsters in nearby
 rooms, except those lying in ambush.

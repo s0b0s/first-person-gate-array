@@ -57,7 +57,8 @@ def make_case(rnd, kind):
         # Several entries at one spot: equal depths keep table order
         e = sprite_at(cam_x, cam_y, angle, 3 << 16, 0, rnd, 0)
         for i in range(6):
-            table.append((i, e[1], e[2], rnd.randrange(61), rnd.randrange(16), rnd.randrange(4), 0))
+            table.append((i, e[1], e[2], rnd.randrange(art.WEAPON_BASE + len(art.WEAPON_FRAMES)),
+                          rnd.randrange(16), rnd.randrange(4), 0))
     elif kind == "edges":
         # Past the left and right edges and far away (darkened, tiny)
         for i in range(12):

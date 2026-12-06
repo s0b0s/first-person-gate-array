@@ -484,7 +484,7 @@ begin
 				hw(HUD_DEBUG) := '1';
 			end if;
 			hud <= hw;
-			-- A keys on the floor: kind (6 blue, 7 red), tile x, tile y
+			-- A keys on the floor: kind (5 blue, 6 red; actors.I_KEY1, I_KEY2), tile x, tile y
 			readline(gf, l);
 			read(l, c);
 			read(l, n);
@@ -494,7 +494,7 @@ begin
 				read(l, v2);
 				read(l, v3);
 				-- Each key field: present bit, then tile x (6 bits), then tile y (6 bits)
-				if (v1 = 6) then
+				if (v1 = 5) then
 					kp(KEYPOS_BLUE) := '1';
 					kp(KEYPOS_BLUE + 6 downto KEYPOS_BLUE + 1) := u(v2, 6);
 					kp(KEYPOS_BLUE + 12 downto KEYPOS_BLUE + 7) := u(v3, 6);

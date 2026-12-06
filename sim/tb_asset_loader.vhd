@@ -129,7 +129,7 @@ architecture arch of tb_asset_loader is
 	end component;
 
 	constant PERIOD: time := 10 ns;
-	constant ART_BYTES: natural := 197_632;
+	constant ART_BYTES: natural := 196_608;
 	type char_file_t is file of character;
 	type bytes_t is array (natural range <>) of integer;
 	type tiles_t is array (0 to 4095) of std_logic_vector(23 downto 0);

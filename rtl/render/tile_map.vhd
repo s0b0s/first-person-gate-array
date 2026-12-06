@@ -12,8 +12,9 @@
 -- Description:    64 x 64 tile map, 24-bit words (fields TILE_* in
 --                 game_pkg), index y * 64 + x.
 --                   port A: read only, ray engine DDA walk
---                   port B: read/write, level loader, game sequencer and
---                           floor caster, one at a time
+--                   port B: read/write, one user at a time: the level or
+--                           asset loader, game_seq or game_core, the floor
+--                           caster and the overlay's minimap
 --                 Reads registered (1 clock). Powers up with the flat
 --                 maze from map_init_pkg, so game_top runs without a flash
 --                 load; shooter_top loads each level over it.

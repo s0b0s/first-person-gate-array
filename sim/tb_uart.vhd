@@ -330,7 +330,7 @@ begin
 		t1 := now;
 		check(t1 - t0 = 9000 ns, "start + 8 zero bits last 9000 ns, got " &
 			time'image(t1 - t0), checks, errors);
-		-- Second frame is 37 = 0x25 = 10100100 LSB first: 1,0,1,0,0,1,0,0.
+		-- Second frame is 37 = 0x25 = 00100101, sent LSB first: 1,0,1,0,0,1,0,0.
 		-- The line falls at its start bit right after the stop bit.
 		wait until falling_edge(line1);
 		check(now - t1 = 1000 ns, "stop bit lasts 1000 ns, got " & time'image(now - t1),

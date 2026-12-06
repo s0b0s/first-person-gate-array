@@ -23,8 +23,9 @@
 --                   frame 5  grid             frame 6  palette gradient
 --                   frame 7  blank
 --                 Also: PWR_SENSE output enables, palette writes refused
---                 outside vblank, no line fetch overruns. Frame 2 is saved
---                 as build/sim/tb_display_frame2.ppm for a visual check.
+--                 outside vblank, no line fetch overruns. Frame 2 is written
+--                 as tb_display_frame2.ppm in the run directory (run_sim.py
+--                 deletes it afterwards; run xsim by hand to keep it).
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
 --                 IEEE.math_real, tb_pkg, sram_model, vga_monitor,

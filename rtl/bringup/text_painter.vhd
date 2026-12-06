@@ -81,7 +81,7 @@ architecture arch of text_painter is
 	signal col: unsigned(5 downto 0) := (others => '0'); -- Cell column 0..39
 	signal bit_index: unsigned(2 downto 0) := (others => '0'); -- Pixel in the cell
 	signal row_base: unsigned(16 downto 0) := (others => '0'); -- y * 320
-	signal page_addr: unsigned(10 downto 0) := (others => '0'); -- (y / 8) * 40 + col
+	signal page_addr: unsigned(10 downto 0) := (others => '0'); -- Row base (y / 8) * 40
 	signal cell: std_logic_vector(8 downto 0);
 	signal char: std_logic_vector(6 downto 0);
 	signal font_bits: std_logic_vector(7 downto 0);
@@ -93,7 +93,7 @@ architecture arch of text_painter is
 	signal emit_last: boolean;
 	signal page_rd_addr: std_logic_vector(10 downto 0); -- page_addr + col
 begin
-	-- Page cell address: row base (y / 8) * 40 kept in page_addr minus col
+	-- Page cell address: row base (y / 8) * 40 in page_addr, plus col
 	page_rd_addr <= std_logic_vector(page_addr + col);
 
 	pages: page_rom

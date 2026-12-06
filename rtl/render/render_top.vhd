@@ -11,7 +11,7 @@
 -- Tool versions:  Vivado 2025.1, VHDL-93
 -- Description:    Walls, floors and ceilings (with heights and ramps) of
 --                 one frame:
---                   ray_engine -> span FIFO (16) -> column_rasterizer
+--                   ray_engine -> span FIFO (15) -> column_rasterizer
 --                   -> pixel write port (to the SRAM pixel FIFO)
 --                 The ray engine runs ahead; the rasterizer's SRAM writes
 --                 set the pace (about 480 clocks per column). Ray engine
@@ -218,7 +218,7 @@ begin
 	spans: sync_fifo
 		generic map (
 			WIDTH => DESC_BITS,
-			DEPTH_BITS => 4 -- 16 spans: lets the ray engine run ahead of the rasterizer
+			DEPTH_BITS => 4 -- 15 spans (2^4 - 1): lets the ray engine run ahead of the rasterizer
 		)
 		port map (
 			clk_i => clk_i,

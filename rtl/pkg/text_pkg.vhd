@@ -22,18 +22,17 @@
 --                 None.
 --------------------------------------------------------------------------
 package text_pkg is
-	constant MSG_1: string := "PICKED UP A HEALTH BONUS";
-	constant MSG_2: string := "PICKED UP A MEDIKIT";
-	constant MSG_3: string := "PICKED UP ARMOR";
-	constant MSG_4: string := "PICKED UP BULLETS";
-	constant MSG_5: string := "PICKED UP SHELLS";
-	constant MSG_6: string := "YOU GOT THE SHOTGUN";
-	constant MSG_7: string := "PICKED UP THE BLUE KEY";
-	constant MSG_8: string := "PICKED UP THE RED KEY";
-	constant MSG_9: string := "YOU NEED THE BLUE KEY";
-	constant MSG_10: string := "YOU NEED THE RED KEY";
-	constant MSG_11: string := "A SECRET IS REVEALED";
-	constant MSG_12: string := "YOU GOT THE RIFLE";
+	constant MSG_1: string := "PICKED UP A MEDIKIT";
+	constant MSG_2: string := "PICKED UP ARMOR";
+	constant MSG_3: string := "PICKED UP BULLETS";
+	constant MSG_4: string := "PICKED UP SHELLS";
+	constant MSG_5: string := "YOU GOT THE SHOTGUN";
+	constant MSG_6: string := "PICKED UP THE BLUE KEY";
+	constant MSG_7: string := "PICKED UP THE RED KEY";
+	constant MSG_8: string := "YOU NEED THE BLUE KEY";
+	constant MSG_9: string := "YOU NEED THE RED KEY";
+	constant MSG_10: string := "A SECRET IS REVEALED";
+	constant MSG_11: string := "YOU GOT THE RIFLE";
 	constant BRIEF_1_0: string := "THE BASE HAS GONE QUIET.";
 	constant BRIEF_1_1: string := "SOLDIERS HOLD THE HALLS.";
 	constant BRIEF_1_2: string := "FIND THE EXIT SWITCH";
@@ -44,8 +43,8 @@ package text_pkg is
 	constant BRIEF_2_3: string := "BEYOND THE CAVERN.";
 	constant BRIEF_3_0: string := "THE DARK HALLS.";
 	constant BRIEF_3_1: string := "A RED KEY OPENS THE ARENA.";
-	constant BRIEF_3_2: string := "THE BOSS WAITS INSIDE.";
-	constant BRIEF_3_3: string := "END THIS.";
+	constant BRIEF_3_2: string := "THE BOSS CARRIES THE BLUE KEY";
+	constant BRIEF_3_3: string := "TO THE EXIT. END THIS.";
 	constant TITLE_0: string := "FIRST-PERSON";
 	constant TITLE_1: string := "GATE ARRAY";
 	constant TITLE_2: string := "A SHOOTER GAME IN HARDWARE - NO CPU";
@@ -54,5 +53,5 @@ package text_pkg is
 	constant END_1: string := "THE BOSS IS DEAD AND THE BASE IS QUIET.";
 	constant END_2: string := "THANK YOU FOR PLAYING.";
 	constant PAUSED: string := "PAUSED";
-	constant DIED: string := "YOU DIED - PRESS SPACE";
+	constant DIED: string := "YOU DIED - PRESS SPACE OR FIRE";
 end package text_pkg;

@@ -38,7 +38,7 @@ use work.game_pkg.all;
 
 entity tb_text_painter is
 	generic(
-		GOLDEN_FILE: string := "../../sim/golden/page_expected.txt" -- Relative to build/sim
+		GOLDEN_FILE: string := "../../sim/golden/page_expected.txt" -- Relative to the run directory
 	);
 end tb_text_painter;
 

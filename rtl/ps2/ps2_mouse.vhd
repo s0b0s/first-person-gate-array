@@ -99,7 +99,7 @@ architecture arch of ps2_mouse is
 	type mouse_state_type is (MOUSE_OFF, MOUSE_DELAY, MOUSE_SEND_RESET, MOUSE_TX_RESET,
 		MOUSE_ACK_RESET, MOUSE_BAT, MOUSE_ID, MOUSE_SEND_ENABLE, MOUSE_TX_ENABLE,
 		MOUSE_ACK_ENABLE, MOUSE_STREAM, MOUSE_SEND_CFG, MOUSE_TX_CFG, MOUSE_ACK_CFG,
-		MOUSE_WHEEL_ID); -- Wheel detection last, so the older states keep their codes
+		MOUSE_WHEEL_ID); -- Wheel detection states last: codes 0..10 follow the plain start-up order
 	-- Larger of two naturals (maximum() is VHDL-2008)
 	function max_nat(a, b: natural) return natural is
 	begin
@@ -205,7 +205,7 @@ begin
 						mouse_state <= MOUSE_DELAY;
 					when MOUSE_DELAY =>
 						-- A mouse that finishes its power-on self-test sends AA 00 by
-						-- itself: it has just reset, so enable it at once (F4, no FF)
+						-- itself: it has just reset, so go on at once (wheel detection, then F4; no FF)
 						if (rx_valid_i = '1') then
 							if (rx_data_i = x"AA") then
 								seen_aa <= '1';

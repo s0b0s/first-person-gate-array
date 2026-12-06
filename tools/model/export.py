@@ -206,19 +206,6 @@ end package map_init_pkg;
     write(path, text)
 
 
-def level_bin(path, tiles, start):
-    """Level item for the flash image: 4096 tiles x 3 bytes LE, start x, y (Q6.16 in u32), angle."""
-    sx, sy, sa = start
-    data = bytearray()
-    for t in tiles:
-        data += bytes((t & 0xFF, (t >> 8) & 0xFF, (t >> 16) & 0xFF))
-    for v in (int(round(sx * 65536)), int(round(sy * 65536))):
-        data += v.to_bytes(4, "little")
-    data += (sa & 1023).to_bytes(2, "little")
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_bytes(bytes(data))
-
-
 def golden_image(path, image):
     lines = ["".join("%02X" % p for p in image[y * render.W:(y + 1) * render.W])
              for y in range(render.H)]

@@ -10,13 +10,13 @@
 -- Target Devices: Digilent Cmod A7-35T, Artix-7 FPGAs
 -- Tool versions:  Vivado 2025.1, VHDL-93
 -- Description:    Loader jobs from the flash game data:
---                   art job    item 8 (sprite art, 197,632 bytes) copied
+--                   art job    item 8 (sprite art, 196,608 bytes) copied
 --                              byte by byte into SRAM at ART_BASE
 --                   level job  item 1..3: 4096 tile words into the tile
 --                              map (port B), 32 actor records (unused
 --                              slots zeroed) and the start pose
 --                 Game data at FLASH_DATA_BASE (make_gamedata.py), little
---                 endian: 0..7 "FPGADATA", 8..9 version, 10..11 entry
+--                 endian: 0..7 "FPGADATA", 8..9 data ID, 10..11 entry
 --                 count N, then N 12-byte entries (u32 id, u32 offset from
 --                 image start, u32 length).
 --                 Level item (tools/model/level.py): 12,288 tile bytes (3

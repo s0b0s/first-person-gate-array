@@ -34,7 +34,7 @@ use work.tb_pkg.all;
 
 entity tb_divider is
 	generic(
-		VECTOR_FILE: string := "../../sim/golden/divider.txt" -- Relative to build/sim
+		VECTOR_FILE: string := "../../sim/golden/divider.txt" -- Relative to the run directory
 	);
 end tb_divider;
 

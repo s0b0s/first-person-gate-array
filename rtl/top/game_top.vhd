@@ -1147,7 +1147,7 @@ begin
 	values(31 * 32 + 31 downto 25 * 32) <= (others => '0');
 
 	------------------------------------------------------------------
-	-- LEDs (RGB at 1/32 duty): red = late frames or PS/2 errors,
+	-- LEDs (RGB at 1/32 duty): red = PS/2 errors,
 	-- green = heartbeat, blue = level load failed
 	------------------------------------------------------------------
 	process(clk_sys, rst_sys)

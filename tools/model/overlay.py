@@ -6,7 +6,9 @@ Four primitives:
                                             only lit font pixels are written
     blit(x, y, frame)                       an art frame scaled x2, texel 255 transparent,
                                             clipped to the screen
-    map(x, y, cell, seen, actors)           minimap / automap: cell x cell pixels per tile
+    map(x, y, cell, seen, keys)             minimap / automap: seen tiles, keys on the floor,
+                                            the player and the facing cell, cell x cell
+                                            pixels per tile
 Fixed layouts driven by the HUD values (game.Game.hud()); numbers are right-aligned in fixed
 widths so nothing moves.
 
@@ -37,7 +39,7 @@ C_SCORE_BG = 16 * 7 + 2
 C_END_BG = 16 * 11 + 2
 MAP_WALL, MAP_OPEN, MAP_DOOR, MAP_EXIT, MAP_PLAYER, MAP_DIR = C_LGRAY, C_DGRAY, C_YELLOW, C_LGREEN, C_LRED, C_YELLOW
 
-MESSAGES = ["", "PICKED UP A HEALTH BONUS", "PICKED UP A MEDIKIT", "PICKED UP ARMOR",
+MESSAGES = ["", "PICKED UP A MEDIKIT", "PICKED UP ARMOR",
             "PICKED UP BULLETS", "PICKED UP SHELLS", "YOU GOT THE SHOTGUN", "PICKED UP THE BLUE KEY",
             "PICKED UP THE RED KEY", "YOU NEED THE BLUE KEY", "YOU NEED THE RED KEY",
             "A SECRET IS REVEALED", "YOU GOT THE RIFLE"]
@@ -46,8 +48,8 @@ BRIEFINGS = {
         "IN THE BLUE ROOM."],
     2: ["THE SLIME CAVES ARE TOXIC.", "THE EXIT IS LOCKED.", "FIND THE BLUE KEY",
         "BEYOND THE CAVERN."],
-    3: ["THE DARK HALLS.", "A RED KEY OPENS THE ARENA.", "THE BOSS WAITS INSIDE.",
-        "END THIS."],
+    3: ["THE DARK HALLS.", "A RED KEY OPENS THE ARENA.", "THE BOSS CARRIES THE BLUE KEY",
+        "TO THE EXIT. END THIS."],
 }
 
 
@@ -110,7 +112,7 @@ def draw_map(cv, x0, y0, cell, tiles, seen, keys, px, py, cs, sn):
             cv.rect(x0 + tx * cell, y0 + ty * cell, cell, cell, c)
     for kind, kx, ky in keys:
         if (kx, ky) in seen:
-            c = C_BLUE_KEY if kind == 6 else C_RED_KEY
+            c = C_BLUE_KEY if kind == 5 else C_RED_KEY
             cv.rect(x0 + kx * cell, y0 + ky * cell, cell, cell, c)
     cv.rect(x0 + (px >> 16) * cell, y0 + (py >> 16) * cell, cell, cell, MAP_PLAYER)
     dx, dy = (px + 2 * cs) >> 16, (py + 2 * sn) >> 16
@@ -120,7 +122,7 @@ def draw_map(cv, x0, y0, cell, tiles, seen, keys, px, py, cs, sn):
 def draw_overlay(image, hud, cam, tiles, seen, keys, blob, table, debug_values=(0, 0, 0, 0)):
     """Draws the overlay for the game's flow state into image (3D view already drawn).
     cam = (player x, player y, angle) in Q6.16 (the player, not the peek camera); keys =
-    [(item kind 6 or 7, tile x, tile y)] of keys still on the floor."""
+    [(item kind 5 or 6, tile x, tile y)] of keys still on the floor."""
     cv = Canvas(image)
     flow = hud["flow"]
     if flow == 0:   # TITLE
@@ -182,7 +184,7 @@ def draw_overlay(image, hud, cam, tiles, seen, keys, blob, table, debug_values=(
         cv.rect(100, 96, 120, 24, C_BLACK)
         cv.text_center(100, 2, C_WHITE, "PAUSED")
     if flow == 4:
-        cv.text_center(100, 1, C_WHITE, "YOU DIED - PRESS SPACE")
+        cv.text_center(100, 1, C_WHITE, "YOU DIED - PRESS SPACE OR FIRE")
     if hud["debug"]:
         labels = ["RENDER ", "SRAM   ", "LATE   ", "SPRITES"]
         for k, (lab, val) in enumerate(zip(labels, debug_values)):

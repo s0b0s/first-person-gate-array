@@ -15,7 +15,7 @@ Items:
                little endian, index y * 64 + x; start x, start y (u32, Q6.16), start angle
                (u16); actor count (u16) and that many 8-byte actor records; level number (u8)
     id 4       the flat first maze that game_top loads (level.level_maze(), same format)
-    id 8       sprite art, 197,632 bytes, column-major frames (tools/model/art.py)
+    id 8       sprite art, 196,608 bytes, column-major frames (tools/model/art.py)
     id 16..33  sound effects 0..17, 11,025 Hz 8-bit unsigned (tools/model/audio.py)
     id 40..42  music loops for levels 1..3, 11,025 Hz 8-bit unsigned
 

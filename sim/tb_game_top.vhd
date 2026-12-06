@@ -40,7 +40,7 @@ use work.game_pkg.all;
 
 entity tb_game_top is
 	generic(
-		GOLDEN_FILE: string := "../../sim/golden/frame4_0.txt"; -- Relative to build/sim
+		GOLDEN_FILE: string := "../../sim/golden/frame4_0.txt"; -- Relative to the run directory
 		GAMEDATA_FILE: string := "../../build/gamedata.bin"
 	);
 end tb_game_top;
@@ -398,7 +398,7 @@ begin
 
 		-- Level load from flash
 		wait until (load_status /= "00") for 30 ms;
-		check(load_status = "01", "level 1 loaded from flash, status " & to_hex(load_status),
+		check(load_status = "01", "maze loaded from flash, status " & to_hex(load_status),
 			checks, errors);
 
 		-- First frame swapped in: compare the whole front buffer

@@ -328,7 +328,7 @@ begin
 	begin
 		wait until (rst = '0');
 		while (not stop_c1) loop
-			-- Every 2,000 to 22,000 clocks, 1 to 256 bytes from anywhere in the image,
+			-- Every 2,000 to 22,000 clocks, 1 to 256 bytes from the first 1.3 MB of the data area,
 			-- taken with ready high 75% of the time
 			uniform(s1, s2, r);
 			gap := 2000 + natural(r * 20000.0);

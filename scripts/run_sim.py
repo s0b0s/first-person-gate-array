@@ -2,7 +2,7 @@
 
 Usage:
     python scripts/run_sim.py            run every testbench in sim/
-    python scripts/run_sim.py tb_vga     run the testbenches whose names contain "tb_vga"
+    python scripts/run_sim.py tb_ps2     run the testbenches whose names contain "tb_ps2"
     python scripts/run_sim.py --list     list the testbenches
     python scripts/run_sim.py --changed  run only the testbenches whose inputs changed since
                                          they last passed (the others are reported as skipped)

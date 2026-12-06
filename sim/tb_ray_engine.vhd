@@ -104,7 +104,7 @@ architecture arch of tb_ray_engine is
 	signal eye: std_logic_vector(EYE_BITS - 1 downto 0) := (others => '0');
 	signal doors: std_logic_vector(DOORS_BITS - 1 downto 0) := (others => '0');
 	signal fx: std_logic_vector(FX_BITS - 1 downto 0) := (others => '0');
-	signal map1, map3, map9: tiles_t := (others => (others => '0')); -- Level 1, 3, test map
+	signal map1, map3, map9: tiles_t := (others => (others => '0')); -- Flat maze (map 1), level 3, test map (9)
 	signal map_sel: natural := 1;
 	signal map_addr: std_logic_vector(11 downto 0);
 	signal map_data: std_logic_vector(23 downto 0) := (others => '0');
@@ -244,7 +244,7 @@ begin
 		end if;
 	end process;
 
-	-- Stimulus and checks (expectations loaded per pose number, see header)
+	-- Stimulus and checks (each pose's expected columns are read from ray4_spans.txt)
 	process
 		file fm, fp, fs: text;
 		variable l: line;

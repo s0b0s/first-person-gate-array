@@ -26,11 +26,11 @@ PER_FRAME = (A_LOOK, A_CHASE, A_FLY)
 FOREVER = 63
 
 # Item kinds (in the health field of an item actor)
-I_HEALTH, I_MEDIKIT, I_ARMOR, I_BULLETS, I_SHELLS, I_SHOTGUN, I_KEY1, I_KEY2, I_RIFLE = range(9)
+I_MEDIKIT, I_ARMOR, I_BULLETS, I_SHELLS, I_SHOTGUN, I_KEY1, I_KEY2, I_RIFLE = range(8)
 
 # Fireball and explosion frames inside the item/effect range of the art
-# (after the 9 item kinds: an item of kind k is ITEM_BASE + k)
-F_FIRE_A, F_FIRE_B, F_EXPL_A, F_EXPL_B = ITEM_BASE + 9, ITEM_BASE + 10, ITEM_BASE + 11, ITEM_BASE + 12
+# (after the 8 item kinds: an item of kind k is ITEM_BASE + k)
+F_FIRE_A, F_FIRE_B, F_EXPL_A, F_EXPL_B = ITEM_BASE + 8, ITEM_BASE + 9, ITEM_BASE + 10, ITEM_BASE + 11
 
 
 class TypeParams:

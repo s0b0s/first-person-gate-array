@@ -25,7 +25,11 @@
 --                 (build/level10.bin): a shot wakes only the Grunt around
 --                 the corner, not the one behind a closed door nor the
 --                 ambusher; after the door opens a second shot wakes it.
---                 RUN_VARIANTS: TRACE=2 TRACE=4 TRACE=5 TRACE=6
+--                 TRACE = 7: game5b_trace.txt, 600 frames on the Boss-key
+--                 map (build/level11.bin): the blue door refuses the
+--                 player, the Boss's death gives the blue key, the door
+--                 opens and the exit switch ends the level.
+--                 RUN_VARIANTS: TRACE=2 TRACE=4 TRACE=5 TRACE=6 TRACE=7
 --                 Models around the core:
 --                 - tile map, 4096 x 24 bits, 1-clock reads
 --                 - loader: on load_req_o reads build/level<n>.bin
@@ -51,6 +55,7 @@
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type
+-- Revision 1.02 - Trace 7, the Boss-key map
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -64,7 +69,7 @@ use work.render_types_pkg.all;
 
 entity tb_game_core is
 	generic(
-		TRACE: natural := 2; -- 2: game2_trace.txt, 4: game4_trace.txt (level 3 as level 1), 5: game4d_trace.txt, 6: game5a_trace.txt
+		TRACE: natural := 2; -- 2: game2_trace.txt, 4: game4_trace.txt (level 3 as level 1), 5: game4d_trace.txt, 6: game5a_trace.txt, 7: game5b_trace.txt
 		GOLDEN_PREFIX: string := "../../sim/golden/game"; -- + "<TRACE>_trace.txt", relative to the run directory
 		LEVEL_PREFIX: string := "../../build/level" -- + "<n>.bin"
 	);
@@ -131,31 +136,39 @@ architecture arch of tb_game_core is
 			return 451; -- tools/model/golden4.py directed_script()
 		elsif (t = 6) then
 			return 164; -- tools/model/golden5.py alert_script()
+		elsif (t = 7) then
+			return 600; -- tools/model/golden5.py BOSS_FRAMES
 		end if;
 		return 1500;
 	end function;
 	constant FRAMES: natural := trace_frames(TRACE);
 
-	-- Trace file: game2_trace.txt, game4_trace.txt, or game4d_trace.txt for TRACE = 5
+	-- Trace file: game2_trace.txt, game4_trace.txt, game4d_trace.txt for TRACE = 5,
+	-- game5a_trace.txt for 6, game5b_trace.txt for 7
 	function trace_name(t: natural) return string is
 	begin
 		if (t = 5) then
 			return GOLDEN_PREFIX & "4d_trace.txt";
 		elsif (t = 6) then
 			return GOLDEN_PREFIX & "5a_trace.txt";
+		elsif (t = 7) then
+			return GOLDEN_PREFIX & "5b_trace.txt";
 		end if;
 		return GOLDEN_PREFIX & integer'image(t) & "_trace.txt";
 	end function;
 	constant TRACE_FILE: string := trace_name(TRACE);
 
-	-- Level file the loader supplies for level n (trace 4 plays level 3 as level 1,
-	-- trace 5 plays the directed test map, build/level9.bin, for every level)
+	-- Level file the loader supplies for level n (trace 4 plays level 3 as level 1;
+	-- traces 5, 6 and 7 play their test maps, build/level9.bin, level10.bin and
+	-- level11.bin, for every level)
 	function level_file(n: natural) return natural is
 	begin
 		if (TRACE = 5) then
 			return 9;
 		elsif (TRACE = 6) then
 			return 10;
+		elsif (TRACE = 7) then
+			return 11;
 		end if;
 		if ((TRACE = 4) and (n = 1)) then
 			return 3;

@@ -15,7 +15,7 @@
 --                 - A status page (text_painter) is redrawn into the back
 --                   buffer every frame and swapped in at vblank.
 --                 - SRAM self-test on 0x40000..0x7FFFF (outside both
---                   framebuffers), flash JEDEC ID and data-area pattern,
+--                   framebuffers), flash JEDEC ID and data-area magic ("FPGADATA"),
 --                   PS/2 keyboard and mouse, 440 Hz tone on the Pmod
 --                   I2S2, UART debug port (BAUD, 12 Mbaud) with frame stream.
 --                 SRAM masters: 0 display, 1 SRAM tester, 2 pixel FIFO,
@@ -789,7 +789,7 @@ begin
 		);
 
 	------------------------------------------------------------------
-	-- Flash: JEDEC ID and the data-area test pattern
+	-- Flash: JEDEC ID and the first 8 data-area bytes ("FPGADATA")
 	------------------------------------------------------------------
 	process(clk_sys, rst_sys)
 	begin
