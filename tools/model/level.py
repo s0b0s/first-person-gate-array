@@ -10,8 +10,9 @@ Specials: 1 door, 2 locked door (key 1, blue), 3 locked door (key 2, red), 4 exi
 Doors need walls on both sides across their axis, so they are only crossed along it
 (check_doors()).
 
-Heights: floor = floor_h * 8 units (0..56), ceiling = 64 - ceil_h * 8 (64..8); a tile is 64
-units tall; flat levels have all heights 0. A ramp keeps its direction in ceil_tex (0 +x,
+Heights: floor = floor_h * 8 units (0..56), ceiling = floor + 64 - ceil_h * 8: every tile keeps
+its headroom (64 unless lowered, which the game levels do not), on a raised floor and on every
+step of a ramp alike; flat levels have all heights 0. A ramp keeps its direction in ceil_tex (0 +x,
 1 -x, 2 +y, 3 -y; its ceiling flat is then flat 0) and rises from its floor height to that
 of the next tile in that direction (check_heights(): walls on its two sides, open tiles or
 doors at its ends, ramp chains in one direction only).
@@ -45,7 +46,7 @@ class Level:
         self.special = [[0] * SIZE for _ in range(SIZE)]
         self.door = [[None] * SIZE for _ in range(SIZE)]  # orientation 0 / 1
         self.fh = [[0] * SIZE for _ in range(SIZE)]       # floor_h 0..7 (x 8 units)
-        self.ch = [[0] * SIZE for _ in range(SIZE)]       # ceil_h 0..7 (ceiling 64 - 8 ceil_h)
+        self.ch = [[0] * SIZE for _ in range(SIZE)]       # ceil_h 0..7 (headroom 64 - 8 ceil_h)
         self.ramp_dir = [[None] * SIZE for _ in range(SIZE)]
         self.sky = [[False] * SIZE for _ in range(SIZE)]
         self.start = (1.5, 1.5, 0)                        # x, y in tiles, angle 0..1023
@@ -85,7 +86,7 @@ class Level:
         self.wall[y][x] = walltex
 
     def heights(self, x0, y0, x1, y1, fh=None, ch=None):
-        """Floor height step fh (x 8 units) and ceiling drop ch for x0..x1, y0..y1."""
+        """Floor height step fh (x 8 units) and headroom drop ch (x 8 units) for x0..x1, y0..y1."""
         for y in range(y0, y1 + 1):
             for x in range(x0, x1 + 1):
                 if fh is not None:
@@ -157,8 +158,8 @@ class Level:
     def check_heights(self):
         for y in range(SIZE):
             for x in range(SIZE):
-                assert self.fh[y][x] * 8 <= 64 - self.ch[y][x] * 8 - 8, \
-                    "tile %d,%d: floor above its ceiling" % (x, y)
+                assert self.fh[y][x] * 8 + 64 - self.ch[y][x] * 8 <= 127, \
+                    "tile %d,%d: ceiling above 127" % (x, y)
                 if self.door[y][x] is not None:
                     # A door tile takes the heights of both tiles along its axis
                     o = self.door[y][x]
@@ -171,7 +172,7 @@ class Level:
                 if d is None:
                     continue
                 dx, dy = RAMP_STEP[d]
-                assert self.ch[y][x] == 0 and not self.sky[y][x], "ramp %d,%d: full-height ceiling" % (x, y)
+                assert self.ch[y][x] == 0 and not self.sky[y][x], "ramp %d,%d: full headroom" % (x, y)
                 for sx, sy in ((dy, dx), (-dy, -dx)):          # the two sides: walls or the same ramp
                     cx, cy = x + sx, y + sy
                     assert self.wall[cy][cx] != 0 or self.ramp_dir[cy][cx] == d, \
@@ -357,8 +358,8 @@ def level1():
     floor: the first two Grunts killed (in the tech room) drop the rifle and the shotgun
     (Game.grunt_drop).
     Heights: steps to a corner ledge, a ramp and a step up into a raised tech room, a drop into the metal
-    hall, a dais, steps up to the exit room, a walkway around a sunken slime pit, and low
-    ceilings in a corridor and the wooden room."""
+    hall, a dais, steps up to the exit room and a walkway around a sunken slime pit (every
+    ceiling 64 above its floor)."""
     lv = Level("Level 1", 1)
     lv.room(4, 4, 15, 13, 2, light=13, floor=0, ceil=2)       # A: start hall
     lv.heights(4, 4, 8, 5, fh=2)                              #    corner ledge 16 high
@@ -372,7 +373,6 @@ def level1():
     lv.zone(43, 40, 47, 43, ltype=3)                          #    glowing light
     lv.room(4, 30, 11, 45, 3, light=7, floor=1, ceil=3)       # D: dark wooden room
     lv.zone(4, 30, 11, 45, ltype=1)                           #    flickering light
-    lv.heights(4, 30, 11, 45, ch=1)                           #    low ceiling (56)
     lv.room(56, 24, 60, 40, 7, light=14, floor=0, ceil=2)     # E: blue tiles, exit
     lv.heights(56, 24, 60, 40, fh=2)                          #    raised 16
     lv.room(28, 48, 45, 58, 6, light=6, floor=1, ceil=3)      # F: slime pit
@@ -381,7 +381,6 @@ def level1():
     lv.toxic(31, 51, 42, 56)                                  #    of slime
     lv.set_sky(28, 48, 45, 58)                                #    open to the sky
     lv.corridor(16, 8, 27, 8)
-    lv.heights(19, 8, 23, 8, ch=2)                            # A to B: low ceiling (48)
     lv.zone(19, 8, 23, 8, ltype=2)                            #    strobing light
     lv.ramp(25, 8, 25, 8, "+x")                               #    a ramp up 8, then a step up 8
     lv.heights(26, 8, 26, 8, fh=1)                            #    into B
@@ -426,7 +425,7 @@ def level1():
 def level2():
     """Level 2: a blue key behind slime and a locked door to the exit; Fiends join in.
     Heights: a glowing platform in the brick hall, steps up into a raised slime cavern with a
-    sunken toxic pool, a step and a ramp down to the key room (low ceiling, key on a dais), a drop into
+    sunken toxic pool, a step and a ramp down to the key room (key on a dais), a drop into
     the open stone yard, and a raised exit end."""
     lv = Level("Level 2", 2)
     lv.room(4, 4, 13, 13, 4, light=12)                        # A: start, metal
@@ -439,7 +438,6 @@ def level2():
     lv.heights(26, 26, 39, 33, fh=0)                          #    around a sunken pool
     lv.toxic(26, 26, 39, 33)
     lv.room(48, 22, 58, 31, 7, light=13)                      # D: key room
-    lv.heights(48, 22, 58, 31, ch=2)                          #    low ceiling (48)
     lv.zone(48, 22, 58, 31, ltype=1)                          #    flickering light
     lv.heights(55, 25, 57, 27, fh=1)                          #    key on a dais
     lv.room(4, 26, 15, 41, 2, light=10)                       # E: stone yard
@@ -494,8 +492,7 @@ def level3():
     """Level 3: dark rooms and the boss arena. The exit switch is in a small room behind a
     blue door in the arena's south wall, and the Boss carries the blue key (Game.action,
     A_DIE): the game ends at the switch, once the Boss is dead.
-    Heights: stairs to a platform, a ramp, a raised hall with a lower ceiling, a pit, drops
-    and a dais."""
+    Heights: stairs to a platform, a ramp, a raised hall, a pit, drops and a dais."""
     lv = Level("Level 3", 3)
     lv.room(4, 26, 11, 37, 3, light=9)                        # A: start
     lv.heights(4, 26, 11, 27, fh=3)                           #    platform 24 high
@@ -503,7 +500,6 @@ def level3():
     lv.heights(4, 29, 11, 29, fh=1)
     lv.room(18, 20, 27, 43, 1, light=4, floor=1, ceil=3)      # B: dark brick maze hall
     lv.heights(18, 20, 27, 43, fh=2)                          #    16 high
-    lv.heights(18, 36, 27, 43, ch=1)                          #    lower ceiling at the far end
     lv.zone(18, 20, 27, 43, ltype=1)                          #    flickering light
     for px, py in ((20, 24), (24, 28), (20, 32), (24, 36), (20, 40)):
         lv.pillar(px, py, 1)

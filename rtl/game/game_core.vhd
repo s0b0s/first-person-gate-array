@@ -98,6 +98,7 @@
 -- Revision 3.30 - The Boss's death gives the blue key instead of ending the level
 -- Revision 3.40 - No health bonus: item kinds 0 medikit .. 7 rifle, messages
 --                 renumbered to match
+-- Revision 3.50 - Ceiling = floor + 64 - ceil_h * 8 (constant headroom)
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -1050,12 +1051,12 @@ begin
 	arm_save <= resize(pl_armor, 10) when (resize(dmg, 10) > resize(pl_armor, 10)) else resize(dmg, 10);
 
 	-- Tile word on map_data_i: Game.solid() (wall unless a fully open door,
-	-- specials 1..3), heights (floor_h * 8, 64 - ceil_h * 8) and Game.blocks()
+	-- specials 1..3), heights (floor_h * 8, floor + 64 - ceil_h * 8) and Game.blocks()
 	-- without solid: step up over STEP_MAX (ramps never) or headroom under BODY_H
 	-- for a body at bz
 	map_sp <= to_integer(unsigned(map_data_i(TILE_SPECIAL_HI downto TILE_SPECIAL_LO)));
 	map_floor <= unsigned(map_data_i(TILE_FLOORH_HI downto TILE_FLOORH_LO)) & "000";
-	map_ceil <= to_unsigned(64, 7) - (unsigned(map_data_i(TILE_CEILH_HI downto TILE_CEILH_LO)) & "000");
+	map_ceil <= map_floor + to_unsigned(64, 7) - (unsigned(map_data_i(TILE_CEILH_HI downto TILE_CEILH_LO)) & "000");
 	map_solid <= '0' when (unsigned(map_data_i(TILE_WALL_HI downto TILE_WALL_LO)) = 0) else
 		'0' when ((map_sp >= 1) and (map_sp <= 3) and (dopen = '1')) else
 		'1';

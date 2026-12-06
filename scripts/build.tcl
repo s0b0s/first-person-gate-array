@@ -51,7 +51,46 @@ read_vhdl $pkgs
 read_vhdl $others
 read_xdc [file join $root constraints cmod_a7_shooter.xdc]
 
+# Messages that report intended behavior, each reviewed, shown as INFO instead of WARNING:
+#   Synth 8-7129  input bits a block does not use (shared buses: HUD, tile and sprite words)
+#   Synth 8-3332, 8-3936, 8-6014  registers or register bits removed because nothing reads
+#                 them (wide products cut to the bits used, packed fields, a stored id)
+#   Synth 8-3917  outputs tied to a constant on purpose (flash WP_n and HOLD_n high, SRAM
+#                 CE_n low) and Netlist 29-1115, the shared constant net that drives them
+#   Synth 8-7080  parallel synthesis not used (the design is below its size threshold)
+#   Route 35-39   timing after route_design, before the post-route phys_opt pass below;
+#                 the final timing is checked at the end and stops the build if it fails
+foreach id {{Synth 8-7129} {Synth 8-3332} {Synth 8-3936} {Synth 8-6014} {Synth 8-3917}
+	{Netlist 29-1115} {Synth 8-7080} {Route 35-39}} {
+	set_msg_config -id $id -new_severity INFO
+}
+
 synth_design -top $top -part $part
+
+# Design-rule and methodology checks reviewed and waived, each for the reason given;
+# report_drc and report_methodology list them as waived. Created right after synthesis so
+# the mandatory checks during placement honor them too.
+set waivers {
+	{DRC REQP-1839 "Block RAM address and control pins driven by registers with the project's asynchronous reset; no block RAM is read while reset is asserted"}
+	{DRC REQP-1840 "As REQP-1839, for RAMB18 blocks"}
+	{DRC RPBF-3 "The QSPI data pins are inout ports, each used in one direction (single-bit SPI: DQ0 out, DQ1 in, DQ2 and DQ3 held high)"}
+	{DRC RBOR-1 "Advisory: block RAM output registers unused; timing is met with fabric registers"}
+	{DRC DPIP-1 "Advisory: DSP input pipelining; timing is met without it"}
+	{DRC DPOP-1 "Advisory: DSP output pipelining; timing is met without it"}
+	{DRC DPOP-2 "Advisory: DSP multiplier pipelining; timing is met without it"}
+	{METHODOLOGY DPIR-1 "Registers with the project's asynchronous reset feed DSP inputs and stay in the fabric; timing is met"}
+	{METHODOLOGY LUTAR-1 "Reset synchronizers: the MMCM lock and the reset button are combined in one LUT for the asynchronous assertion only; release is synchronized"}
+	{METHODOLOGY SYNTH-5 "Small memories in distributed RAM on purpose"}
+	{METHODOLOGY SYNTH-6 "Advisory: block RAM output registers; timing is met"}
+	{METHODOLOGY SYNTH-9 "Small multipliers in LUTs on purpose"}
+	{METHODOLOGY TIMING-47 "clk_sys and clk_pix are declared asynchronous on purpose: they meet only in the display controller's synchronizers and dual-clock line buffer"}
+}
+foreach w $waivers {
+	create_waiver -type [lindex $w 0] -id [lindex $w 1] -description [lindex $w 2] -user build
+}
+# HPDR-1 (port direction) flags the same QSPI pins as RPBF-3; Vivado takes no waiver on a
+# port, so this check is switched off
+set_property IS_ENABLED 0 [get_methodology_checks HPDR-1]
 write_checkpoint -force [file join $out ${top}_synth.dcp]
 report_utilization -file [file join $out ${top}_utilization_synth.rpt]
 
@@ -93,6 +132,8 @@ report_cdc -details -file [file join $out ${top}_cdc.rpt]
 report_io -file [file join $out ${top}_io.rpt]
 report_drc -file [file join $out ${top}_drc.rpt]
 report_methodology -file [file join $out ${top}_methodology.rpt]
+# Resets are inactive in normal operation (the power estimate otherwise assumes they toggle)
+set_switching_activity -deassert_resets
 report_power -file [file join $out ${top}_power.rpt]
 # SRAM interface paths in detail (for the hand check in the SRAM doc)
 report_timing -to [get_ports {sram_a[*] sram_dq[*] sram_we_n sram_oe_n}] -max_paths 4 \
@@ -104,6 +145,9 @@ report_timing -from [get_ports {sram_dq[*]}] -hold -max_paths 4 \
 set wns [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -setup]]
 set whs [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -hold]]
 puts "BUILD_RESULT top=$top WNS=$wns WHS=$whs"
+if {($wns < 0) || ($whs < 0)} {
+	error "timing not met: WNS $wns ns, WHS $whs ns"
+}
 
 write_bitstream -force [file join $out ${top}.bit]
 

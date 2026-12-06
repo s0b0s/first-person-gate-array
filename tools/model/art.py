@@ -198,8 +198,22 @@ def item_frame(name):
         for i in range(4):
             c.rect(7 + 5 * i, 18, 9 + 5 * i, 22, YELLOW, 13)
     elif name == "shotgun":
-        c.rect(2, 25, 29, 27, STEEL, 9)
-        c.rect(16, 26, 29, 29, BROWN, 8)
+        # Pump shotgun lying on its side, muzzle left (texels 1..30): barrel over the
+        # magazine tube, a grooved wooden pump, steel receiver with a trigger guard, and a
+        # wooden stock that drops toward the butt
+        c.rect(1, 21, 19, 22, STEEL, 10)                # barrel
+        c.put(2, 20, ramp_index(YELLOW, 13))            # bead sight
+        c.rect(3, 23, 18, 24, STEEL, 6)                 # magazine tube
+        c.rect(6, 23, 13, 25, BROWN, 10)                # pump
+        for x in (8, 10, 12):
+            c.rect(x, 23, x, 25, BROWN, 5)              # its grooves
+        c.rect(18, 21, 23, 26, STEEL, 8)                # receiver
+        c.rect(19, 27, 22, 28, STEEL, 5)                # trigger guard
+        c.put(20, 27, T)
+        c.put(21, 27, T)
+        c.rect(24, 22, 30, 25, BROWN, 9)                # stock
+        c.rect(26, 26, 30, 27, BROWN, 8)                # its lower edge, dropping
+        c.rect(30, 22, 30, 27, BROWN, 4)                # butt
     elif name in ("key1", "key2"):
         ramp = BLUE if name == "key1" else RED
         c.ellipse(12, 22, 5, 5, ramp, 13)
@@ -215,12 +229,24 @@ def item_frame(name):
         c.ellipse(16, 16, r - 5, r - 5, ORANGE, 14)
         c.ellipse(16, 16, 3, 3, YELLOW, 15)
     elif name == "rifle":
-        # Lying on its side, muzzle left: barrel, receiver with carry handle, magazine, stock
-        c.rect(1, 23, 12, 24, STEEL, 7)
-        c.rect(9, 21, 22, 26, STEEL, 9)
-        c.rect(12, 19, 19, 20, STEEL, 8)
-        c.rect(15, 26, 17, 31, STEEL, 6)
-        c.rect(22, 22, 30, 27, STEEL, 5)
+        # Lying on its side, muzzle left (texels 1..30): barrel with a darker muzzle tip and
+        # the front sight, ribbed handguard, receiver with a carry handle, curved magazine, pistol
+        # grip and stock
+        c.rect(1, 23, 8, 24, STEEL, 8)                  # barrel
+        c.rect(1, 23, 2, 24, STEEL, 5)                  # muzzle tip
+        c.rect(5, 20, 5, 22, STEEL, 6)                  # front sight post
+        c.rect(8, 21, 15, 26, STEEL, 7)                 # handguard
+        for x in (10, 12, 14):
+            c.rect(x, 22, x, 25, STEEL, 4)              # its ribs
+        c.rect(15, 21, 22, 26, STEEL, 10)               # receiver
+        c.rect(15, 18, 21, 18, STEEL, 9)                # carry handle
+        c.rect(15, 19, 15, 20, STEEL, 7)                # on two posts
+        c.rect(21, 19, 21, 20, STEEL, 7)
+        c.rect(16, 27, 18, 29, STEEL, 5)                # magazine, curving forward
+        c.rect(15, 30, 17, 31, STEEL, 5)
+        c.rect(21, 27, 22, 30, STEEL, 6)                # pistol grip
+        c.rect(23, 22, 30, 26, STEEL, 6)                # stock
+        c.rect(30, 21, 30, 27, STEEL, 4)                # butt plate
     return c
 
 

@@ -188,5 +188,5 @@ package game_tables_pkg is
 	);
 	-- Content ID of the game data this design expects (tools/model/data_id.py): the
 	-- asset loader compares it with bytes 8 and 9 of the flash image
-	constant DATA_ID: natural := 47218;
+	constant DATA_ID: natural := 43630;
 end package game_tables_pkg;

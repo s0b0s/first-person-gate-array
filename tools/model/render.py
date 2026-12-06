@@ -28,9 +28,12 @@ tile), at distance d:
        wtop = max(wtop, row(yq(Cn)))
     5. F, C = Fn, Cn; record the clip entry (z, wtop, wbot); stop if wtop > wbot
 At a solid wall (or closed door) steps 1 and 2 run at the wall distance and the wall fills the
-rest of the window. Every row is drawn exactly once. Wall, riser and upper textures are
-anchored at yq(64) (texel row = 64 - world height); with all heights 0 and 64 this equals
-the flat column.
+rest of the window. Every row is drawn exactly once. Every ceiling is its floor plus the
+tile's headroom, 64 - ceil_h * 8 (ceil_height()); on a ramp the ceiling rises with each of
+its 8 floor steps, so the headroom never changes. A textured span starts its texture at its
+own top: a wall and an upper wall at the near ceiling C, a riser at the next floor Fn
+(texel row = top - world height), so a full-height wall shows its whole texture at any floor
+height.
 A ramp rises from its floor F by rise = (floor of the next tile in its direction) - F in 8
 flat steps: step j (0 at the low end) has floor F + (rise * j) / 8. Its sub-edges along the
 ramp axis lie at (sd - dd) + ((k * dd) >> 3), k = 1..7.
@@ -148,8 +151,14 @@ def floor_height(t):
     return ((t >> 17) & 7) * 8
 
 
-def ceil_height(t):
+def headroom(t):
+    """Floor-to-ceiling height of a tile: 64 - ceil_h * 8 (64 down to 8)."""
     return 64 - ((t >> 20) & 7) * 8
+
+
+def ceil_height(t):
+    """Ceiling over the tile's own floor (a ramp's: over its low end)."""
+    return floor_height(t) + headroom(t)
 
 
 def is_ramp(t):
@@ -238,11 +247,11 @@ class Column:
             self.spans.append({"kind": CEIL, "y0": self.wtop, "y1": b, "e": C - eye})
         self.wtop = max(self.wtop, rc)
 
-    def textured(self, y0, y1, d, tex_id, tex_col, light, side):
-        """A wall, riser or upper-wall span, texture anchored at height 64."""
+    def textured(self, y0, y1, d, tex_id, tex_col, light, side, top):
+        """A wall, riser or upper-wall span whose texture starts (row 0) at height top."""
         lh, row_of = self.proj(d)
         tex_step = (d * M_TS) >> 16
-        top_f = (HORIZON << 8) + ((lh * (self.fr.eye - 64)) >> 6)
+        top_f = (HORIZON << 8) + ((lh * (self.fr.eye - top)) >> 6)
         v0 = ((y0 * 256 + 128 - top_f) * tex_step) >> 8
         self.spans.append({"kind": WALL, "y0": y0, "y1": y1, "tex_id": tex_id, "tex_col": tex_col,
                            "v0": v0, "tex_step": tex_step, "light": light, "side": side})
@@ -256,13 +265,13 @@ class Column:
             rt = row_of(Fn)
             a = max(rt, self.wtop)
             if a <= self.wbot:
-                self.textured(a, self.wbot, d, RISER_TEX, tex_col, light, side)
+                self.textured(a, self.wbot, d, RISER_TEX, tex_col, light, side, Fn)
             self.wbot = min(self.wbot, rt - 1)
         if Cn < C:
             rb = row_of(Cn)
             b = min(rb - 1, self.wbot)
             if self.wtop <= b:
-                self.textured(self.wtop, b, d, RISER_TEX, tex_col, light, side)
+                self.textured(self.wtop, b, d, RISER_TEX, tex_col, light, side, C)
             self.wtop = max(self.wtop, rb)
         # A closed window is stored as (z, 1, 0), so rows always fit in 8 bits
         entry = (min(d >> 6, 0xFFFF), self.wtop, self.wbot) if not self.closed() else (min(d >> 6, 0xFFFF), 1, 0)
@@ -277,7 +286,7 @@ class Column:
         lh, row_of = self.proj(d)
         self.flats(row_of, F, C)
         if self.wtop <= self.wbot:
-            self.textured(self.wtop, self.wbot, d, tex_id, tex_col, light, side)
+            self.textured(self.wtop, self.wbot, d, tex_id, tex_col, light, side, C)
         self.wtop, self.wbot = 1, 0
 
 
@@ -318,7 +327,6 @@ def column(fr, x, tiles):
     col = Column(fr, x, rx, ry)
     t = tiles[(my & 63) * 64 + (mx & 63)]
     light = fr.light(t)                 # light of the cell in front of the next boundary
-    C = ceil_height(t)
     # Ramp state of the current tile: axis (0 x, 1 y) and step index q along +axis
     ramp_axis = None
     if is_ramp(t):
@@ -327,6 +335,7 @@ def column(fr, x, tiles):
         F = ramp_step_height(tiles, mx & 63, my & 63, t, q)
     else:
         F = floor_height(t)
+    C = F + headroom(t)                 # the ceiling keeps the headroom over every floor step
     d_enter = 0
     cells = [(mx & 63, my & 63)]   # every cell the DDA visits (minimap "seen" bits)
     steps = 0
@@ -358,10 +367,11 @@ def column(fr, x, tiles):
                 Fn = ramp_step_height(tiles, cur_mx, cur_my, cur_t, q)
                 dl = max(dk, PERP_MIN)
                 lt = clamp_light(light - min(15, dl >> LIGHT_SHIFT) - ramp_axis)
-                if col.edge(dl, F, C, Fn, C, hit_tex_col(fr, dl, ramp_axis, rx, ry), lt, ramp_axis):
+                Cn = Fn + headroom(cur_t)
+                if col.edge(dl, F, C, Fn, Cn, hit_tex_col(fr, dl, ramp_axis, rx, ry), lt, ramp_axis):
                     z = min(dl >> 6, 0xFFFF)
                     break
-                F = Fn
+                F, C = Fn, Cn
             if z is not None:
                 break
         steps += 1
@@ -405,7 +415,7 @@ def column(fr, x, tiles):
         else:
             ramp_axis = None
             Fn = floor_height(t)
-        Cn = ceil_height(t)
+        Cn = Fn + headroom(t)
         if Fn != F or Cn != C:
             lt = clamp_light(light - min(15, dw >> LIGHT_SHIFT) - side)
             if col.edge(dw, F, C, Fn, Cn, hit_tex_col(fr, dw, side, rx, ry), lt, side):
