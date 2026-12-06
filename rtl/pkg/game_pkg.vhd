@@ -52,7 +52,7 @@ package game_pkg is
 	constant MASTER_DISPLAY: natural := 0;
 	constant MASTER_SPRITE: natural := 1;
 	constant MASTER_PIXEL: natural := 2;
-	constant MASTER_LOADER: natural := 3;
+	constant MASTER_DEBUG: natural := 3; -- UART debug port and replay unit
 	constant SRAM_MASTERS: natural := 4;
 
 	------------------------------------------------------------------
@@ -138,7 +138,7 @@ package game_pkg is
 	constant SPECIAL_LOCKED1: natural := 2;
 	constant SPECIAL_LOCKED2: natural := 3;
 	constant SPECIAL_EXIT: natural := 4;
-	constant SPECIAL_PUSHWALL: natural := 5;
+	constant SPECIAL_SECRET: natural := 5; -- Secret floor, counted once
 	constant SPECIAL_TOXIC: natural := 6;
 	constant SPECIAL_RAMP: natural := 7;
 

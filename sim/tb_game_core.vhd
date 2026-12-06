@@ -12,10 +12,10 @@
 -- Description:    Self-checking testbench for game_core against golden
 --                 traces of tools/model/game.py (in sim/golden/):
 --                 TRACE = 2: game2_trace.txt, 1,500 frames of autopilot
---                 (title, briefing, level 1 fights, pickups, doors, death
---                 and restart).
+--                 (title, briefing, level 1 fights, pickups, doors, the
+--                 level end, the score screen and the level 2 briefing).
 --                 TRACE = 4: game4_trace.txt, 1,500 frames of the level 3
---                 heights session (stairs, ramp, low ceiling, falls,
+--                 heights session (stairs, ramp, raised hall, falls,
 --                 fights, death); level 3 plays as level 1, so the loader
 --                 supplies build/level3.bin for level 1.
 --                 TRACE = 5: game4d_trace.txt, 451 frames on the test map

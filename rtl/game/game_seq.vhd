@@ -11,7 +11,8 @@
 -- Tool versions:  Vivado 2025.1, VHDL-93
 -- Description:    Maze game sequencer: once per frame runs the player and
 --                 door update of Game.step (tools/model/game.py) bit for
---                 bit, then hands the result to the renderer.
+--                 bit for snapshots without duck or peek (this sequencer
+--                 has neither), then hands the result to the renderer.
 --                 One step (integer, ">>" = arithmetic shift):
 --                   1 angle = (angle + turn) mod 1024
 --                   2 cs, sn = cos, sin(angle) (Q2.16, SIN_TABLE)

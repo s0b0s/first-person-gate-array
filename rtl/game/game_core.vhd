@@ -1432,7 +1432,7 @@ begin
 				when CORE_TOT =>
 					-- Secret tiles: one address per clock; map_data_i is the
 					-- tile of the address one clock earlier (tp1 marks it valid)
-					if ((tp1 = '1') and (map_sp = SPECIAL_PUSHWALL)) then
+					if ((tp1 = '1') and (map_sp = SPECIAL_SECRET)) then
 						tsecrets <= tsecrets + 1;
 					end if;
 					tp1 <= '1';
@@ -1443,7 +1443,7 @@ begin
 					end if;
 
 				when CORE_TOT_LAST =>
-					if (map_sp = SPECIAL_PUSHWALL) then
+					if (map_sp = SPECIAL_SECRET) then
 						tsecrets <= tsecrets + 1;
 					end if;
 					tp1 <= '0';
@@ -1863,7 +1863,7 @@ begin
 						on_toxic <= '0';
 					end if;
 					core_state <= CORE_USE;
-					if (map_sp = SPECIAL_PUSHWALL) then
+					if (map_sp = SPECIAL_SECRET) then
 						secrets <= secrets + 1;
 						msg <= to_unsigned(10, 4); -- M_SECRET
 						msg_timer <= to_unsigned(MSG_TIME, 7);
@@ -2600,7 +2600,7 @@ begin
 					spr_we <= '1';
 					spr_waddr <= (not bank) & spr_n(4 downto 0);
 					spr_wdata <= spr_e;
-					spr_wdata(SPR_FLOOR_HI downto SPR_FLOOR_LO) <= std_logic_vector(fat(6 downto 0)); -- 0..64 fits 7 bits
+					spr_wdata(SPR_FLOOR_HI downto SPR_FLOOR_LO) <= std_logic_vector(fat(6 downto 0)); -- 0..56 fits 7 bits
 					spr_wdata(SPR_LIGHT_HI downto SPR_LIGHT_LO) <= spr_light;
 					spr_n <= spr_n + 1;
 					core_state <= CORE_SPR_N;
@@ -3159,7 +3159,7 @@ begin
 	map_addr_o <= std_logic_vector(maddr);
 	-- Secret found (CORE_SPEC2 on a pushwall tile): the same tile with its
 	-- special (16:14) cleared
-	map_we <= '1' when ((core_state = CORE_SPEC2) and (map_sp = SPECIAL_PUSHWALL)) else '0';
+	map_we <= '1' when ((core_state = CORE_SPEC2) and (map_sp = SPECIAL_SECRET)) else '0';
 	map_we_o <= map_we;
 	map_wdata_o <= map_data_i(23 downto 17) & "000" & map_data_i(13 downto 0);
 	span_addr_o <= std_logic_vector(span_addr);

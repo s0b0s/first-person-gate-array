@@ -15,7 +15,9 @@
 --                   means no wall pixels.
 --                 - Door table entry (game -> renderer): tile x, tile y,
 --                   open 0..64 (0 closed, so an unused entry is all zero).
---                 - Frame register widths.
+--                 - Frame register widths, span kinds and the FX register.
+--                 - Clip, sprite, span and sound words, the HUD word, key
+--                   positions and the saved state word count.
 --
 -- Dependencies:   VHDL-93, IEEE.std_logic_1164
 --
@@ -117,7 +119,7 @@ package render_types_pkg is
 	constant SPR_LIGHT_HI: natural := 48;
 	constant SPR_BRIGHT: natural := 49; -- Fullbright (fireballs)
 	constant SPR_TARGET: natural := 50; -- Hitscan target (living monster)
-	constant SPR_FLOOR_LO: natural := 51; -- 57:51 floor height under the sprite, 0..64
+	constant SPR_FLOOR_LO: natural := 51; -- 57:51 floor height under the sprite, 0..56
 	constant SPR_FLOOR_HI: natural := 57;
 
 	-- Hitscan span, sprite engine -> game core (32 entries, drawing order)

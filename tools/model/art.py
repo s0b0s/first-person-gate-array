@@ -4,7 +4,7 @@ Index 255 is transparent. 57 frames, 196,608 bytes:
 
     0..37   monsters, 64 x 64: Grunt 0..8, Fiend 9..17, Brute 18..26, Boss 27..37
             per type: 0 stand, 1 walk A, 2 walk B, 3 attack, 4 pain, 5..7 dying, 8 corpse
-            (the Boss adds 9 walk C and 10 second attack)
+            (the Boss adds 9, a copy of walk A that no state uses, and 10 second attack)
     38..49  items and effects, 32 x 32 (see ITEM_FRAMES; an item of kind k is frame 38 + k)
     50..56  first-person weapons, 64 x 64 (see WEAPON_FRAMES)
 

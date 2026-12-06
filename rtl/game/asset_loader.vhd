@@ -36,7 +36,7 @@
 --                 about 4 ms per level, 64 ms for the art.
 --
 -- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std, hw_pkg,
---                 render_types_pkg
+--                 render_types_pkg, game_tables_pkg (DATA_ID)
 --
 -- Revision:
 -- Revision 0.01 - File Created

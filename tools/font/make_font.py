@@ -1,8 +1,9 @@
 """Build the 8x8 font ROM for on-screen text (bring-up pages, HUD, debug overlay).
 
-Hand-drawn 5 x 7 glyphs in the top-left of each 8 x 8 cell (one blank column and row for
-spacing). 0x20-0x5F have glyphs; 0x60-0x7E reuse the uppercase shapes; 0x7F is a solid
-block; 0x00-0x1F are blank except 0x01 (small right arrow) and 0x02 (hollow box).
+Hand-drawn 5 x 7 glyphs in the top-left of each 8 x 8 cell (three blank columns and one blank
+row for spacing). 0x20-0x5F have glyphs; 0x61-0x7A (a-z) reuse the uppercase shapes, 0x60 and
+0x7B-0x7E are blank; 0x7F is a solid block; 0x00-0x1F are blank except 0x01 (small right
+arrow) and 0x02 (hollow box).
 
 Output: rtl/display/font_rom.vhd, a synchronous ROM of 128 characters x 8 rows x 8 bits
 (1 KB; Vivado picks BRAM or distributed ROM).

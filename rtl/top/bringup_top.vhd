@@ -958,8 +958,8 @@ begin
 			m_we_o => g_we,
 			m_addr_o => g_addr,
 			m_wdata_o => g_wdata,
-			m_gnt_i => m_gnt(MASTER_LOADER),
-			m_rvalid_i => m_rvalid(MASTER_LOADER),
+			m_gnt_i => m_gnt(MASTER_DEBUG),
+			m_rvalid_i => m_rvalid(MASTER_DEBUG),
 			m_rdata_i => m_rdata,
 			rx_count_o => rx_count,
 			tx_count_o => tx_count

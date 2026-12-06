@@ -909,8 +909,8 @@ begin
 			m_we_o => dbg_we,
 			m_addr_o => dbg_addr,
 			m_wdata_o => dbg_wdata,
-			m_gnt_i => m_gnt(MASTER_LOADER),
-			m_rvalid_i => m_rvalid(MASTER_LOADER)
+			m_gnt_i => m_gnt(MASTER_DEBUG),
+			m_rvalid_i => m_rvalid(MASTER_DEBUG)
 		);
 
 	-- Packed master buses, master 3 leftmost. Pixel FIFO writes go to

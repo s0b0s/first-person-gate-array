@@ -41,7 +41,7 @@ def heights_poses():
         (3, render.Frame(q(7.5), q(33.5), 768)),                                # stairs ahead
         (3, render.Frame(q(12.6), q(31.5), 0, doors=[(15, 31, 64)])),           # along the ramp
         (3, render.Frame(q(7.5), q(26.6), 230, eye=24 + 32)),                   # down from the platform
-        (3, render.Frame(q(22.5), q(28.5), 256, eye=16 + 32)),                  # lower ceiling ahead
+        (3, render.Frame(q(22.5), q(28.5), 256, eye=16 + 32)),                  # raised hall ahead
         (3, render.Frame(q(36.5), q(10.5), 64, eye=24 + 32)),                   # over the pit
         (3, render.Frame(q(38.5), q(44.5), 0)),                                 # dais in the arena
         (3, render.Frame(q(16.7), q(31.5), 0, eye=5 + 32)),                     # standing on the ramp
