@@ -10,10 +10,9 @@ Walk through a textured 3D maze, open doors, collect keys, health, ammo and weap
 monsters that see you, chase you and shoot back with a pistol, a shotgun and an automatic
 rifle (the first two Grunts you defeat drop the rifle and the shotgun). Armor takes damage
 before health. Three levels; in the last, the boss carries the blue key to the room with the
-final exit switch.
-Each level has floor and ceiling heights, steps, ramps and pits, flickering and glowing
-lights, outdoor areas with a sky, and animated slime walls. Gunfire wakes monsters in nearby
-rooms, except those lying in ambush.
+final exit switch. Each level has floor and ceiling heights, steps, ramps and pits, flickering
+and glowing lights, outdoor areas with a sky, and animated slime walls. Gunfire wakes monsters
+in nearby rooms, except those lying in ambush.
 
 There is a status bar, a minimap, a full-screen automap, title, briefing and score screens,
 and stereo sound effects and music.
@@ -83,8 +82,8 @@ test boots the complete design from a simulated flash chip and plays a scripted 
 
 To look at what the game draws, `tools/model/view_frames.py` saves frames as PNG images in
 `build/preview/`: `session 60 300` renders frames 60 and 300 of the test session from the model,
-and `file build/sim/tb_shooter_top_BOOT_ARTfalse_CHECK_FRAMES12_rtl_frames.txt` shows the frames the system test read
-back from the simulated design (saved on every run).
+and `file build/sim/tb_shooter_top_BOOT_ARTfalse_CHECK_FRAMES12_rtl_frames.txt` shows the
+frames the system test read back from the simulated design (saved on every run).
 
 ## Repository layout
 
@@ -133,9 +132,9 @@ wiring test pages) and `game_top` (the first playable maze) build the same way.
 window over the board's USB cable, like a second monitor. It finds the board and the link rate
 by itself and reconnects when the board is reset, reprogrammed or unplugged; close the window
 to stop it. The board streams each new frame at 12 Mbaud, sending only the pixels that changed
-since the frame before, run-length encoded, so the window keeps up with the game's 60 frames a
-second; a whole new view while turning fast takes longer. Older bitstreams without the stream
-command are read frame by frame instead. The keyboard and mouse stay on the board.
+since the frame before, run-length encoded, so the window keeps up with the game's 59.5 frames a
+second; a whole new view while turning fast takes longer. The keyboard and mouse stay on the
+board.
 `tools/uart/debug_uart.py` reads and writes registers and memory, and its `capture` command
 freezes the game for an exact frame dump.
 
