@@ -28,3 +28,6 @@ __pycache__/
 
 # Planning notes and specifications (kept out of the published project)
 docs/
+
+# Report documents (kept out of the published project)
+reports/
