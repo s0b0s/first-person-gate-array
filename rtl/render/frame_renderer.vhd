@@ -12,16 +12,13 @@
 -- Description:    Renders one frame into the back buffer, in the order of
 --                 tools/model/frame.py:
 --                   1. walls, floors, ceilings (render_top), writing the
---                      z-buffer and minimap seen bits
+--                      z-buffer
 --                   2. sprites, far to near (sprite_engine)
 --                   3. 2D overlay (overlay)
---                 Text screens (title, briefing, score, ending) run only
---                 the overlay.
+--                 Text screens (title, death, score) run only the overlay.
 --                 Shared by phase: pixel write port, SRAM art reads
---                 (master 1), tile map port B (floor cast, then minimap),
---                 z-buffer read (sprites, else game core hitscan).
---                 Seen bits: 4096 x 1 RAM, cleared on seen_clear_i in
---                 4,096 clocks; start_i waits for the clear.
+--                 (master 1), z-buffer read (sprites, else game core
+--                 hitscan); tile map port B belongs to the wall pass.
 --                 Clip lists go straight from render_top to the sprite
 --                 engine, their only reader.
 --                 Frame inputs must be stable from start_i to done_o.
@@ -34,7 +31,8 @@
 -- Revision:
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
--- Revision 1.20 - Heights: clip lists to the sprite engine; effects register
+-- Revision 1.20 - Heights: clip lists to the sprite engine
+-- Revision 1.30 - One level: no minimap seen bits or light effects
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -54,11 +52,7 @@ entity frame_renderer is
 		angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0);
 		eye_i: in std_logic_vector(EYE_BITS - 1 downto 0);
 		doors_i: in std_logic_vector(DOORS_BITS - 1 downto 0);
-		fx_i: in std_logic_vector(FX_BITS - 1 downto 0); -- Light offsets, animation frame
-		player_x_i: in std_logic_vector(POS_BITS - 1 downto 0); -- Player, for the maps
-		player_y_i: in std_logic_vector(POS_BITS - 1 downto 0);
 		hud_i: in std_logic_vector(HUD_BITS - 1 downto 0);
-		keypos_i: in std_logic_vector(KEYPOS_BITS - 1 downto 0);
 		debug_i: in std_logic_vector(4 * 24 - 1 downto 0); -- F1 overlay counters
 		buf_i: in std_logic; -- Framebuffer to draw
 		-- Sprite table (game core), 1-clock read
@@ -71,7 +65,6 @@ entity frame_renderer is
 		span_raddr_i: in std_logic_vector(4 downto 0);
 		span_rdata_o: out std_logic_vector(SPAN_BITS - 1 downto 0);
 		span_count_o: out std_logic_vector(5 downto 0);
-		seen_clear_i: in std_logic; -- Pulse: a level was loaded
 		-- Tile map: port A (ray engine) and port B while rendering
 		map_a_addr_o: out std_logic_vector(11 downto 0);
 		map_a_data_i: in std_logic_vector(23 downto 0);
@@ -89,8 +82,7 @@ entity frame_renderer is
 		pix_data_o: out std_logic_vector(PIXW_BITS - 1 downto 0);
 		busy_o: out std_logic; -- Frame in progress
 		done_o: out std_logic; -- Pulse: every pixel handed to the pixel port
-		cycles_o: out std_logic_vector(23 downto 0); -- Clocks the last frame took
-		sprite_pixels_o: out std_logic_vector(15 downto 0) -- Sprite pixels last frame
+		cycles_o: out std_logic_vector(23 downto 0) -- Clocks the last frame took
 	);
 end frame_renderer;
 
@@ -105,7 +97,6 @@ architecture arch of frame_renderer is
 			angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0);
 			eye_i: in std_logic_vector(EYE_BITS - 1 downto 0);
 			doors_i: in std_logic_vector(DOORS_BITS - 1 downto 0);
-			fx_i: in std_logic_vector(FX_BITS - 1 downto 0);
 			buf_i: in std_logic;
 			map_a_addr_o: out std_logic_vector(11 downto 0);
 			map_a_data_i: in std_logic_vector(23 downto 0);
@@ -116,15 +107,11 @@ architecture arch of frame_renderer is
 			pix_data_o: out std_logic_vector(PIXW_BITS - 1 downto 0);
 			zbuf_addr_i: in std_logic_vector(8 downto 0);
 			zbuf_data_o: out std_logic_vector(15 downto 0);
-			seen_we_o: out std_logic;
-			seen_addr_o: out std_logic_vector(11 downto 0);
 			clip_raddr_i: in std_logic_vector(12 downto 0);
 			clip_rdata_o: out std_logic_vector(CLIP_BITS - 1 downto 0);
 			ccount_raddr_i: in std_logic_vector(8 downto 0);
 			ccount_rdata_o: out std_logic_vector(4 downto 0);
-			busy_o: out std_logic;
-			done_o: out std_logic;
-			cycles_o: out std_logic_vector(23 downto 0)
+			done_o: out std_logic
 		);
 	end component;
 	component sprite_engine is
@@ -169,15 +156,7 @@ architecture arch of frame_renderer is
 			start_i: in std_logic;
 			buf_i: in std_logic;
 			hud_i: in std_logic_vector(HUD_BITS - 1 downto 0);
-			player_x_i: in std_logic_vector(POS_BITS - 1 downto 0);
-			player_y_i: in std_logic_vector(POS_BITS - 1 downto 0);
-			angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0);
-			keypos_i: in std_logic_vector(KEYPOS_BITS - 1 downto 0);
 			debug_i: in std_logic_vector(4 * 24 - 1 downto 0);
-			map_addr_o: out std_logic_vector(11 downto 0);
-			map_data_i: in std_logic_vector(23 downto 0);
-			seen_addr_o: out std_logic_vector(11 downto 0);
-			seen_data_i: in std_logic;
 			m_req_o: out std_logic;
 			m_addr_o: out std_logic_vector(18 downto 0);
 			m_gnt_i: in std_logic;
@@ -192,10 +171,8 @@ architecture arch of frame_renderer is
 	end component;
 
 	-- Phases of one frame
-	type phase_t is (P_IDLE, P_CLEAR, P_WALLS, P_SPRITES, P_OVERLAY);
+	type phase_t is (P_IDLE, P_WALLS, P_SPRITES, P_OVERLAY);
 	signal phase: phase_t := P_IDLE;
-	signal pending: std_logic := '0'; -- start_i arrived during a clear
-	signal clear_addr: unsigned(11 downto 0) := (others => '0');
 	signal walls_start, sprites_start, overlay_start: std_logic := '0';
 	signal walls_done, sprites_done, overlay_done: std_logic;
 	signal done: std_logic := '0';
@@ -206,28 +183,22 @@ architecture arch of frame_renderer is
 	-- Engine ports
 	signal w_pix_valid, s_pix_valid, o_pix_valid: std_logic;
 	signal w_pix_data, s_pix_data, o_pix_data: std_logic_vector(PIXW_BITS - 1 downto 0);
-	signal w_map_b_addr, o_map_addr: std_logic_vector(11 downto 0);
 	signal s_req, o_req: std_logic;
 	signal s_addr, o_addr: std_logic_vector(18 downto 0);
 	signal s_zaddr: std_logic_vector(8 downto 0);
 	signal zaddr: std_logic_vector(8 downto 0);
 	signal zdata: std_logic_vector(15 downto 0);
-	signal seen_we: std_logic;
 	signal clip_addr: std_logic_vector(12 downto 0);
 	signal clip_data: std_logic_vector(CLIP_BITS - 1 downto 0);
 	signal ccount_addr: std_logic_vector(8 downto 0);
 	signal ccount_data: std_logic_vector(4 downto 0);
-	signal seen_waddr, o_seen_addr: std_logic_vector(11 downto 0);
-	signal seen_rdata: std_logic := '0';
-	type seen_t is array (0 to 4095) of std_logic;
-	signal seen: seen_t := (others => '0');
 begin
-	-- Text screens (flow 0 title, 1 briefing, 5 score, 6 ending) skip the 3D view
+	-- Text screens (flow 0 title, 4 death, 5 score; frame.TEXT_FLOWS) skip the 3D view
 	process(hud_i)
 		variable f: natural range 0 to 7;
 	begin
 		f := to_integer(unsigned(hud_i(HUD_FLOW_HI downto HUD_FLOW_LO)));
-		if ((f = 0) or (f = 1) or (f = 5) or (f = 6)) then
+		if ((f = 0) or (f = 4) or (f = 5)) then
 			text_screen <= '1';
 		else
 			text_screen <= '0';
@@ -241,8 +212,6 @@ begin
 	begin
 		if (rst_i = '1') then
 			phase <= P_IDLE;
-			pending <= '0';
-			clear_addr <= (others => '0');
 			walls_start <= '0';
 			sprites_start <= '0';
 			overlay_start <= '0';
@@ -255,16 +224,12 @@ begin
 			overlay_start <= '0';
 			done <= '0';
 			-- Frame time counter: runs only while drawing, saturates at 2^24 - 1
-			if (phase /= P_IDLE) and (phase /= P_CLEAR) and (count /= x"FFFFFF") then
+			if (phase /= P_IDLE) and (count /= x"FFFFFF") then
 				count <= count + 1;
 			end if;
 			case phase is
 				when P_IDLE =>
-					if (seen_clear_i = '1') then
-						clear_addr <= (others => '0');
-						pending <= start_i;
-						phase <= P_CLEAR;
-					elsif (start_i = '1') then
+					if (start_i = '1') then
 						count <= (others => '0');
 						if (text_screen = '1') then
 							overlay_start <= '1';
@@ -272,27 +237,6 @@ begin
 						else
 							walls_start <= '1';
 							phase <= P_WALLS;
-						end if;
-					end if;
-				when P_CLEAR =>
-					-- One seen bit per clock, 4096 clocks; a start meanwhile is remembered
-					if (start_i = '1') then
-						pending <= '1';
-					end if;
-					clear_addr <= clear_addr + 1;
-					if (clear_addr = 4095) then
-						phase <= P_IDLE;
-						if ((pending = '1') or (start_i = '1')) then
-							-- Start the frame that arrived during the clear
-							count <= (others => '0');
-							pending <= '0';
-							if (text_screen = '1') then
-								overlay_start <= '1';
-								phase <= P_OVERLAY;
-							else
-								walls_start <= '1';
-								phase <= P_WALLS;
-							end if;
 						end if;
 					end if;
 				when P_WALLS =>
@@ -328,26 +272,21 @@ begin
 			angle_i => angle_i,
 			eye_i => eye_i,
 			doors_i => doors_i,
-			fx_i => fx_i,
 			buf_i => buf_i,
 			map_a_addr_o => map_a_addr_o,
 			map_a_data_i => map_a_data_i,
-			map_b_addr_o => w_map_b_addr,
+			map_b_addr_o => map_b_addr_o,
 			map_b_data_i => map_b_data_i,
 			pix_valid_o => w_pix_valid,
 			pix_ready_i => pix_ready_i,
 			pix_data_o => w_pix_data,
 			zbuf_addr_i => zaddr,
 			zbuf_data_o => zdata,
-			seen_we_o => seen_we,
-			seen_addr_o => seen_waddr,
 			clip_raddr_i => clip_addr,
 			clip_rdata_o => clip_data,
 			ccount_raddr_i => ccount_addr,
 			ccount_rdata_o => ccount_data,
-			busy_o => open,
-			done_o => walls_done,
-			cycles_o => open
+			done_o => walls_done
 		);
 
 	sprites: sprite_engine
@@ -378,7 +317,7 @@ begin
 			span_count_o => span_count_o,
 			busy_o => open,
 			done_o => sprites_done,
-			pixels_o => sprite_pixels_o,
+			pixels_o => open,
 			clip_addr_o => clip_addr,
 			clip_data_i => clip_data,
 			ccount_addr_o => ccount_addr,
@@ -392,15 +331,7 @@ begin
 			start_i => overlay_start,
 			buf_i => buf_i,
 			hud_i => hud_i,
-			player_x_i => player_x_i,
-			player_y_i => player_y_i,
-			angle_i => angle_i,
-			keypos_i => keypos_i,
 			debug_i => debug_i,
-			map_addr_o => o_map_addr,
-			map_data_i => map_b_data_i,
-			seen_addr_o => o_seen_addr,
-			seen_data_i => seen_rdata,
 			m_req_o => o_req,
 			m_addr_o => o_addr,
 			m_gnt_i => m_gnt_i,
@@ -426,23 +357,9 @@ begin
 	m_req_o <= s_req when (phase = P_SPRITES) else
 		o_req when (phase = P_OVERLAY) else '0';
 	m_addr_o <= s_addr when (phase = P_SPRITES) else o_addr;
-	map_b_addr_o <= o_map_addr when (phase = P_OVERLAY) else w_map_b_addr;
 	-- The wall z-buffer: the sprite engine's while it draws, otherwise the game core's hitscan
 	zaddr <= s_zaddr when (phase = P_SPRITES) else gz_addr_i;
 	gz_data_o <= zdata;
-
-	-- Minimap seen bits: ray engine writes, overlay reads, cleared per level
-	process(clk_i)
-	begin
-		if rising_edge(clk_i) then
-			if (phase = P_CLEAR) then
-				seen(to_integer(clear_addr)) <= '0';
-			elsif (seen_we = '1') then
-				seen(to_integer(unsigned(seen_waddr))) <= '1';
-			end if;
-			seen_rdata <= seen(to_integer(unsigned(o_seen_addr)));
-		end if;
-	end process;
 
 	busy_o <= '0' when (phase = P_IDLE) else '1';
 	done_o <= done;

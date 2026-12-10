@@ -18,18 +18,24 @@
 --                 - READ ID, 3 bytes (C2 20 16) and 5 bytes (then FF FF)
 --                 - READ 1 byte at 0, 16 at 0x220000, 8 at the top of
 --                   4 MB, 16 written through the back door
+--                 - READ 64 bytes at 0x010000 with a second request (4
+--                   bytes) held meanwhile: taken only after the first
+--                   finishes, both delivered; SCK measured at 25 MHz
 --                 - READ 300 bytes at 0x123456 with random back-pressure
---                   and stalls of hundreds of clocks
---                 Also: SCK 25 MHz, req_ready_o low while busy, one
---                 completed model command per request.
+--                   and stalls of 200 to 399 clocks
+--                 Also: CS_n high and SCK low when idle, req_ready_o low
+--                 while busy, one completed model command per request,
+--                 no flash model errors.
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
---                 IEEE.math_real, tb_pkg, flash_reader, spi_flash_model
+--                 IEEE.math_real, tb_pkg, flash_reader, spi_flash_model,
+--                 spi_flash_model_pkg
 --
 -- Revision:
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type
+-- Revision 1.02 - Header lists the held request and idle pin checks
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -181,7 +187,7 @@ begin
 		wait until rising_edge(clk);
 		if (stall) then
 			uniform(seed1, seed2, r);
-			if (r < 0.02) then -- Here r * 10000 < 200, so the stall lasts 200 to 400 clocks
+			if (r < 0.02) then -- Here r * 10000 < 200, so the stall lasts 200 to 399 clocks
 				data_ready <= '0';
 				for i in 1 to 200 + integer(trunc(r * 10000.0)) loop
 					wait until rising_edge(clk);

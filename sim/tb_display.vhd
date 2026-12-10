@@ -11,31 +11,37 @@
 -- Tool versions:  Vivado 2025.1 xsim, VHDL-2008
 -- Description:    Self-checking testbench for display_controller with the
 --                 real SRAM path (sram_arbiter, sram_controller,
---                 sram_model), masters 2 and 3 adding background traffic,
---                 both framebuffers preloaded through the back door.
+--                 sram_model), master 2 writing and master 3 reading
+--                 above 0x40000 as background traffic, both framebuffers
+--                 preloaded through the back door. The pixel clock is
+--                 unrelated to the 100 MHz clock (odd start offset).
 --                 vga_monitor checks sync timing and blanking; this
 --                 testbench predicts every visible pixel from its own model
---                 of doubling, palette, tint, dither and test patterns:
+--                 of doubling, palette, tint (red or gold), 2x2 dither and
+--                 test patterns:
 --                   frame 1  framebuffer 0
 --                   frame 2  framebuffer 1, red tint, one palette entry
 --                            rewritten during the previous vblank
 --                   frame 3  color bands      frame 4  checker + border
 --                   frame 5  grid             frame 6  palette gradient
 --                   frame 7  blank
---                 Also: PWR_SENSE output enables, palette writes refused
---                 outside vblank, no line fetch overruns. Frame 2 is written
---                 as tb_display_frame2.ppm in the run directory (run_sim.py
---                 deletes it afterwards; run xsim by hand to keep it).
+--                 Also: VGA pins high-impedance until pcb_on_i and driven
+--                 after it, palette write refused outside vblank and taken
+--                 in it, no line fetch overruns, no VGA or SRAM timing
+--                 errors. Frame 2 is written as tb_display_frame2.ppm in
+--                 the run directory (run_sim.py deletes it afterwards; run
+--                 xsim by hand to keep it).
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
---                 IEEE.math_real, tb_pkg, sram_model, vga_monitor,
---                 display_controller, sram_arbiter, sram_controller,
---                 palette_pkg, game_pkg
+--                 IEEE.math_real, tb_pkg, sram_model, sram_model_pkg,
+--                 vga_monitor, display_controller, sram_arbiter,
+--                 sram_controller, palette_pkg, game_pkg
 --
 -- Revision:
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type
+-- Revision 1.02 - Tint model without green
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -335,7 +341,6 @@ architecture arch of tb_display is
 		case c.tint is
 			when TINT_RED => t := (63, 0, 0);
 			when TINT_GOLD => t := (63, 52, 0);
-			when TINT_GREEN => t := (0, 63, 0);
 			when others => null;
 		end case;
 		-- Per 6-bit channel: tint = 3/4 color + 1/4 tint color, then 2x2 Bayer

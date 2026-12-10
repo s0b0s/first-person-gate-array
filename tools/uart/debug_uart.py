@@ -14,8 +14,7 @@ Port names differ per computer (COM3... on Windows, /dev/ttyUSB1 on Linux,
 its FTDI USB ID (0403). The FTDI chip has two channels, A JTAG and B UART; Windows usually
 lists only B, Linux both (the UART is the second, ttyUSB1).
 
-The link rate is found by itself: 12 Mbaud first (current bitstreams), then 4 and 1 Mbaud
-(older ones). A frame stream left running (live_view.py) is stopped first.
+The link runs at 12 Mbaud. A frame stream left running (live_view.py) is stopped first.
 
 Usage (or "uv run" in place of "python"; "auto" or a port name in place of COM5):
     python tools/uart/debug_uart.py ports                  list serial ports, board marked
@@ -25,9 +24,10 @@ Usage (or "uv run" in place of "python"; "auto" or a port name in place of COM5)
     python tools/uart/debug_uart.py COM5 write 32 0x101    one control register
     python tools/uart/debug_uart.py COM5 dump 0 out.png    framebuffer 0 or 1 to PNG
     python tools/uart/debug_uart.py COM5 peek 0x40000 16   hex dump of SRAM bytes (the art)
-    python tools/uart/debug_uart.py COM5 capture out.png   maze game: freeze, dump the
-        front buffer and the pose, render the same frame with the Python model, compare
-        pixel by pixel, then unfreeze
+    python tools/uart/debug_uart.py COM5 capture out.png   freeze, dump the front buffer
+        and the pose, render level 1's walls at that pose with the Python model, compare
+        pixel by pixel (sprites, the HUD and doors opened since the level start show up
+        as differences), then unfreeze
 For a live picture, run tools/uart/live_view.py (or double-click live_view.bat).
 """
 
@@ -36,7 +36,7 @@ import sys
 import time
 import zlib
 
-BAUDS = (12_000_000, 4_000_000, 1_000_000)  # Tried in this order
+BAUDS = (12_000_000,)  # The debug port's rate (shooter_top and bringup_top BAUD)
 FB_BASE = (0x00000, 0x20000)
 WIDTH, HEIGHT = 320, 240
 NPIX = WIDTH * HEIGHT
@@ -352,7 +352,7 @@ def capture(dp, png_path):
         dp.write_reg(32, ctrl)
     write_png(png_path, data, default_palette())
     lights = pal_mod.light_table(pal_mod.palette())
-    tiles = level_mod.level_maze().tile_words()  # game_top's built-in map
+    tiles = level_mod.level1().tile_words()
     image, _ = render.render_frame(render.Frame(px, py, angle, eye, doors), tiles,
                                    textures.wall_textures(), textures.flat_textures(), lights)
     diff = sum(1 for a, b in zip(data, image) if a != b)

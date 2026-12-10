@@ -26,8 +26,5 @@ pcb/gerbers/
 __pycache__/
 *.pyc
 
-# Claude instructions and the planning notes and specifications written for it
-CLAUDE.md
-CLAUDE.local.md
-.claude/
+# Planning notes and specifications (kept out of the published project)
 docs/

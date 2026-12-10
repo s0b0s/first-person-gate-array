@@ -10,14 +10,19 @@
 -- Target Devices: Digilent Cmod A7-35T, Artix-7 FPGAs
 -- Tool versions:  Vivado 2025.1, VHDL-93
 -- Description:    Bit layouts shared by the renderer blocks and the game:
---                 - Column descriptor (ray engine -> column rasterizer),
---                   fields as column() in tools/model/render.py. y0 > y1
---                   means no wall pixels.
+--                 - Span descriptor (ray engine -> column rasterizer): one
+--                   span (rows y0..y1) of a column, kind ceiling, floor or
+--                   textured, DESC_LAST on the column's last span, fields
+--                   as class Column in tools/model/render.py.
 --                 - Door table entry (game -> renderer): tile x, tile y,
---                   open 0..64 (0 closed, so an unused entry is all zero).
---                 - Frame register widths, span kinds and the FX register.
---                 - Clip, sprite, span and sound words, the HUD word, key
---                   positions and the saved state word count.
+--                   open 0..62 (0 closed, so an unused entry is all zero;
+--                   a door reaching 64 turns into floor).
+--                 - Frame register widths and span kinds.
+--                 - Clip entry, sprite table entry, hitscan span, sound
+--                   command (id, volume, pan, priority), the 41-bit HUD
+--                   word (flow, health, armor, ammo, weapon, weapon frame,
+--                   bob, debug) and the state word count (80: 16
+--                   scalars, 8 doors x 4, 32 actors).
 --
 -- Dependencies:   VHDL-93, IEEE.std_logic_1164
 --
@@ -26,6 +31,8 @@
 -- Revision 1.00 - First working version
 -- Revision 1.20 - Heights: span descriptor, clip entry, sprite floor height,
 --                 effects
+-- Revision 1.30 - One level: no FX register or key positions; 41-bit HUD
+--                 word, 80 state words, art frames 0..49
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -44,16 +51,16 @@ package render_types_pkg is
 	constant DOOR_X_HI: natural := 5;
 	constant DOOR_Y_LO: natural := 6; -- 11:6 tile y
 	constant DOOR_Y_HI: natural := 11;
-	constant DOOR_OPEN_LO: natural := 12; -- 18:12 open amount 0..64
+	constant DOOR_OPEN_LO: natural := 12; -- 18:12 open amount 0..62 (a door reaching 64 turns into floor)
 	constant DOOR_OPEN_HI: natural := 18;
 	constant DOORS_BITS: natural := 8 * DOOR_BITS;
 
 	-- Column descriptor
 	constant DESC_COL_LO: natural := 0; -- 8:0 screen column 0..319
 	constant DESC_COL_HI: natural := 8;
-	constant DESC_Y0_LO: natural := 9; -- 16:9 first wall row (clipped)
+	constant DESC_Y0_LO: natural := 9; -- 16:9 first row of the span (clipped)
 	constant DESC_Y0_HI: natural := 16;
-	constant DESC_Y1_LO: natural := 17; -- 24:17 last wall row (clipped)
+	constant DESC_Y1_LO: natural := 17; -- 24:17 last row of the span (clipped)
 	constant DESC_Y1_HI: natural := 24;
 	constant DESC_TEX_LO: natural := 25; -- 28:25 wall texture id 1..15
 	constant DESC_TEX_HI: natural := 28;
@@ -83,15 +90,6 @@ package render_types_pkg is
 	constant KIND_FLOOR: std_logic_vector(1 downto 0) := "01";
 	constant KIND_WALL: std_logic_vector(1 downto 0) := "10";
 
-	-- Effects register (game core -> renderer, render.py "Light effects"): per light type
-	-- (0 steady, 1 flicker, 2 strobe, 3 glow) a signed -8..2 offset, muzzle flash included,
-	-- added to tile light before distance; and the animation frame (slime cycles wall ROM
-	-- slots 5, 8, 9, 10)
-	constant FX_BITS: natural := 22;
-	constant FX_LMOD_W: natural := 5; -- Light type k offset at bits 5k + 4 .. 5k (signed)
-	constant FX_ANIM_LO: natural := 20; -- 21:20 animation frame 0..3
-	constant FX_ANIM_HI: natural := 21;
-
 	-- Clip entry (ray engine -> sprite engine): open window after a height edge, up to
 	-- CLIP_MAX (render_pkg) per column, nearest first; closed window = (z, 1, 0)
 	constant CLIP_BITS: natural := 32;
@@ -113,7 +111,7 @@ package render_types_pkg is
 	constant SPR_X_HI: natural := 20;
 	constant SPR_Y_LO: natural := 21; -- 36:21 y, Q6.10
 	constant SPR_Y_HI: natural := 36;
-	constant SPR_FRAME_LO: natural := 37; -- 44:37 art frame 0..56 (FRAME_TABLE)
+	constant SPR_FRAME_LO: natural := 37; -- 44:37 art frame 0..49 (FRAME_TABLE)
 	constant SPR_FRAME_HI: natural := 44;
 	constant SPR_LIGHT_LO: natural := 45; -- 48:45 tile light
 	constant SPR_LIGHT_HI: natural := 48;
@@ -133,7 +131,7 @@ package render_types_pkg is
 	constant SPAN_Z_LO: natural := 23; -- 38:23 z, Q6.10
 	constant SPAN_Z_HI: natural := 38;
 
-	-- Sound command, game core -> mixer
+	-- Sound command, game core -> audio mixer (actors.py S_* ids, game.py sound())
 	constant SND_BITS: natural := 21;
 	constant SND_ID_LO: natural := 0; -- 4:0 sound id 0..17
 	constant SND_ID_HI: natural := 4;
@@ -145,52 +143,23 @@ package render_types_pkg is
 	constant SND_PRI_HI: natural := 20;
 
 	-- HUD word, game core -> overlay (fields of game.hud(), same order)
-	constant HUD_BITS: natural := 101;
-	constant HUD_FLOW_LO: natural := 0; -- 2:0 0 title, 1 briefing, 2 playing,
-	constant HUD_FLOW_HI: natural := 2; -- 3 paused, 4 dead, 5 score, 6 ending
-	constant HUD_LEVEL_LO: natural := 3; -- 4:3 level 1..3
-	constant HUD_LEVEL_HI: natural := 4;
-	constant HUD_HEALTH_LO: natural := 5; -- 12:5
-	constant HUD_HEALTH_HI: natural := 12;
-	constant HUD_ARMOR_LO: natural := 13; -- 20:13
-	constant HUD_ARMOR_HI: natural := 20;
-	constant HUD_AMMO_LO: natural := 21; -- 28:21
-	constant HUD_AMMO_HI: natural := 28;
-	constant HUD_WEAPON_LO: natural := 29; -- 30:29 1 pistol, 2 shotgun, 3 rifle
-	constant HUD_WEAPON_HI: natural := 30;
-	constant HUD_KEYS_LO: natural := 31; -- 32:31 bit 0 blue, bit 1 red
-	constant HUD_KEYS_HI: natural := 32;
-	constant HUD_WFRAME_LO: natural := 33; -- 40:33 weapon art frame
-	constant HUD_WFRAME_HI: natural := 40;
-	constant HUD_BOB_LO: natural := 41; -- 43:41 weapon bob 0..4
-	constant HUD_BOB_HI: natural := 43;
-	constant HUD_MSG_LO: natural := 44; -- 47:44 message id (0 none)
-	constant HUD_MSG_HI: natural := 47;
-	constant HUD_KILLS_LO: natural := 48; -- 53:48
-	constant HUD_KILLS_HI: natural := 53;
-	constant HUD_TKILLS_LO: natural := 54; -- 59:54
-	constant HUD_TKILLS_HI: natural := 59;
-	constant HUD_ITEMS_LO: natural := 60; -- 65:60
-	constant HUD_ITEMS_HI: natural := 65;
-	constant HUD_TITEMS_LO: natural := 66; -- 71:66
-	constant HUD_TITEMS_HI: natural := 71;
-	constant HUD_SECRETS_LO: natural := 72; -- 75:72
-	constant HUD_SECRETS_HI: natural := 75;
-	constant HUD_TSECRETS_LO: natural := 76; -- 79:76
-	constant HUD_TSECRETS_HI: natural := 79;
-	constant HUD_TMIN_LO: natural := 80; -- 86:80 level time minutes
-	constant HUD_TMIN_HI: natural := 86;
-	constant HUD_TSEC_LO: natural := 87; -- 92:87 seconds
-	constant HUD_TSEC_HI: natural := 92;
-	constant HUD_AUTOMAP: natural := 93;
-	constant HUD_DEBUG: natural := 94;
-	-- 100:95 spare
-
-	-- Keys still on the floor, for the maps: per key valid, tile x, tile y
-	constant KEYPOS_BITS: natural := 26;
-	constant KEYPOS_BLUE: natural := 0; -- 0 valid, 6:1 x, 12:7 y
-	constant KEYPOS_RED: natural := 13; -- 13 valid, 19:14 x, 25:20 y
+	constant HUD_BITS: natural := 41;
+	constant HUD_FLOW_LO: natural := 0; -- 2:0 0 title, 2 playing, 3 paused,
+	constant HUD_FLOW_HI: natural := 2; -- 4 dead, 5 score (the end screen; 1 and 6 unused)
+	constant HUD_HEALTH_LO: natural := 3; -- 10:3
+	constant HUD_HEALTH_HI: natural := 10;
+	constant HUD_ARMOR_LO: natural := 11; -- 18:11
+	constant HUD_ARMOR_HI: natural := 18;
+	constant HUD_AMMO_LO: natural := 19; -- 26:19
+	constant HUD_AMMO_HI: natural := 26;
+	constant HUD_WEAPON_LO: natural := 27; -- 28:27 1 pistol, 2 shotgun, 3 rifle
+	constant HUD_WEAPON_HI: natural := 28;
+	constant HUD_WFRAME_LO: natural := 29; -- 36:29 weapon art frame
+	constant HUD_WFRAME_HI: natural := 36;
+	constant HUD_BOB_LO: natural := 37; -- 39:37 weapon bob 0..4
+	constant HUD_BOB_HI: natural := 39;
+	constant HUD_DEBUG: natural := 40;
 
 	-- Game-core state read-out (testbench and UART): word k of game.state_words()
-	constant STATE_WORDS: natural := 91; -- 19 scalars, 8 doors x 5, 32 actors
+	constant STATE_WORDS: natural := 80; -- 16 scalars, 8 doors x 4, 32 actors
 end package render_types_pkg;

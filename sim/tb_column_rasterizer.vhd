@@ -10,22 +10,27 @@
 -- Target Devices: Simulation only (Vivado xsim)
 -- Tool versions:  Vivado 2025.1 xsim, VHDL-2008
 -- Description:    Self-checking testbench for column_rasterizer against
---                 tools/model/render.py raster_spans. For each of the 27
---                 poses of sim/golden/ray4_poses.txt (9 flat maze, 10
---                 level 3 heights and ramps, 4 test map, 4 light effects)
---                 it sets camera, angle and fx, feeds the golden spans of
---                 ray4_spans.txt (format in tools/model/golden4.py) with
---                 random gaps, reads a 1-clock tile map RAM loaded from
---                 ray4_maps.txt, holds the pixel port ready READY_PCT
---                 percent of clocks, and compares with frame4_<k>.txt.
+--                 tools/model/render.py raster_spans. For each of the 9
+--                 level 1 poses of sim/golden/ray4_poses.txt (start,
+--                 turned, half-open door, arena, ducked, wall close-up,
+--                 45 deg corners, open doors, a DDA corner tie) it sets
+--                 the camera position and the buffer bit (alternating per
+--                 pose), feeds the "S" spans of ray4_spans.txt (format in
+--                 tools/model/golden4.py; "L" lines skipped) with random
+--                 gaps of up to 4 clocks, reads a 1-clock tile map RAM
+--                 loaded from ray4_maps.txt (level 1), holds the pixel
+--                 port ready READY_PCT percent of clocks, and compares
+--                 with frame4_<k>.txt (240 lines of 640 hex digits).
 --                 Checks: every pixel written exactly once and equal to
 --                 the model, the buffer bit, one done_o per frame, idle
---                 afterwards. Prints clocks per frame.
+--                 afterwards, no poses left over in ray4_poses.txt.
+--                 Prints clocks per frame.
 --                 RUN_VARIANTS: READY_PCT=60 READY_PCT=100
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
---                 IEEE.math_real, std.textio, tb_pkg, column_rasterizer and
---                 its ROMs, sync_fifo, render_types_pkg, game_pkg
+--                 IEEE.math_real, std.textio, tb_pkg, column_rasterizer,
+--                 wall_rom, switch_rom, flat_rom, light_rom, sync_fifo,
+--                 render_types_pkg, game_pkg
 --
 -- Revision:
 -- Revision 0.01 - File Created
@@ -33,6 +38,7 @@
 -- Revision 1.01 - Procedure-based checks instead of a protected type; tile
 --                 maps in a variable of the stimulus process, captured
 --                 frame in a signal of the capture process
+-- Revision 1.02 - Nine level 1 poses, no angle or effects inputs
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -60,8 +66,6 @@ architecture arch of tb_column_rasterizer is
 			start_i: in std_logic;
 			pos_x_i: in std_logic_vector(POS_BITS - 1 downto 0);
 			pos_y_i: in std_logic_vector(POS_BITS - 1 downto 0);
-			angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0);
-			fx_i: in std_logic_vector(FX_BITS - 1 downto 0);
 			buf_i: in std_logic;
 			desc_valid_i: in std_logic;
 			desc_ready_o: out std_logic;
@@ -77,12 +81,12 @@ architecture arch of tb_column_rasterizer is
 	end component;
 
 	constant PERIOD: time := 10 ns;
-	constant POSES: natural := 27; -- Lines of ray4_poses.txt (checked at the end)
+	constant POSES: natural := 9; -- Lines of ray4_poses.txt (checked at the end)
 	constant PIXELS: natural := 320 * 240;
 
 	type image_t is array (0 to PIXELS - 1) of integer;
 
-	-- The tile maps of ray4_maps.txt, indexed by map level (1, 3, 9 = test map)
+	-- The tile maps of ray4_maps.txt, indexed by map level (only level 1 is used)
 	type tiles_t is array (0 to 4095) of std_logic_vector(23 downto 0);
 	type maps_t is array (0 to 15) of tiles_t;
 
@@ -91,8 +95,6 @@ architecture arch of tb_column_rasterizer is
 	signal finished: boolean := false;
 	signal start: std_logic := '0';
 	signal pos_x, pos_y: std_logic_vector(POS_BITS - 1 downto 0) := (others => '0');
-	signal angle: std_logic_vector(ANGLE_BITS - 1 downto 0) := (others => '0');
-	signal fx: std_logic_vector(FX_BITS - 1 downto 0) := (others => '0');
 	signal buf: std_logic := '0';
 	signal desc_valid: std_logic := '0';
 	signal desc_ready: std_logic;
@@ -128,8 +130,6 @@ begin
 			start_i => start,
 			pos_x_i => pos_x,
 			pos_y_i => pos_y,
-			angle_i => angle,
-			fx_i => fx,
 			buf_i => buf,
 			desc_valid_i => desc_valid,
 			desc_ready_o => desc_ready,
@@ -227,7 +227,6 @@ begin
 		variable t0: time;
 		variable c1, c2: character;
 		variable wrong, missing, a, got: integer;
-		variable fxv: std_logic_vector(FX_BITS - 1 downto 0);
 		variable maps: maps_t := (others => (others => (others => '0')));
 		variable checks, errors: natural := 0;
 	begin
@@ -251,27 +250,17 @@ begin
 		end loop;
 		wait until (rst = '0');
 		for k in 0 to POSES - 1 loop
-			-- Pose: map px py angle eye ndoors (x y open) x 8 lmod0..3 anim (the eye and
-			-- the doors only matter to the ray engine)
+			-- Pose: map px py angle eye ndoors (x y open) x 8 (the angle, eye and doors
+			-- only matter to the ray engine)
 			readline(poses_f, l);
 			read(l, m);
 			read(l, n);
 			pos_x <= std_logic_vector(to_unsigned(n, POS_BITS));
 			read(l, n);
 			pos_y <= std_logic_vector(to_unsigned(n, POS_BITS));
-			read(l, n);
-			angle <= std_logic_vector(to_unsigned(n, ANGLE_BITS));
-			for i in 1 to 2 + 24 loop -- Skip eye, ndoors and 8 x (x y open)
+			for i in 1 to 3 + 24 loop -- Skip angle, eye, ndoors and 8 x (x y open)
 				read(l, n);
 			end loop;
-			for i in 0 to 3 loop
-				read(l, n);
-				fxv(FX_LMOD_W * i + FX_LMOD_W - 1 downto FX_LMOD_W * i) :=
-					std_logic_vector(to_signed(n, FX_LMOD_W));
-			end loop;
-			read(l, n);
-			fxv(FX_ANIM_HI downto FX_ANIM_LO) := std_logic_vector(to_unsigned(n, 2));
-			fx <= fxv;
 			t := maps(m);
 			tiles <= t;
 			buf <= '1' when ((k mod 2) = 1) else '0';

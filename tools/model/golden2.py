@@ -1,23 +1,24 @@
-"""Golden files for the game blocks (game core, sprite engine, overlay, mixer).
+"""Golden files for the game blocks (game core, sprite engine, overlay, frame renderer, mixer).
 
 Plain text, one record per line, decimal numbers separated by spaces unless noted.
 
-game2_trace.txt   eight lines per frame of the game session (title, briefing, level 1 play):
+game2_trace.txt   seven lines per frame of an autopilot session (title, level 1 play):
     F <frame> <snapshot hex>
     S <state words...>                       game.state_words() after the step
     R <crc hex>                              game.state_crc() after the step
     P <n> then n x (idx x y frame light flags floor)  sprite table after the step
     N <n> then n x (id vol pan priority)               sound commands of the step
     H <hud values in HUD_KEYS order> <tint>
-    X <light offsets of the four light types> <animation frame>
     I <n spans> n x (idx x0 x1 z) then 7 wall z at the shotgun columns  (the inputs of the
       NEXT frame's step: the render of this frame)
 sprite_cases.txt  per case: C <k>, then K cam_x cam_y angle eye, then P sprite table, then
     Z 320 wall z, then B <image hex 76800 bytes as 240 lines>, then E <expected image>,
     then Q <spans>
-overlay_cases.txt per case: C <k> <name>, then H <hud>, then K player_x player_y angle,
-    then M 4096 tile words hex, then V seen bits as 64 lines of 64 '0'/'1', then
-    A <n keys> (kind x y), then D 4 debug values, then B <base image>, then E <expected>
+overlay_cases.txt per case: C <k> <name>, then H <hud>, then D 4 debug values, then
+    B <base image>, then E <expected>
+frame_cases.txt   per case: C <k> <name>, then K cam_x cam_y angle eye, then O door table, then
+    P sprite table, then H <hud>, then D 4 debug values, then M 4096 tile words hex, then
+    E <expected frame>, then Q <spans>
 mixer_case.txt    music track and master, then commands "T <sample> id vol pan priority",
     then "O" lines with left right per output sample
 """
@@ -31,9 +32,7 @@ import frame
 import game as G
 import overlay
 
-HUD_KEYS = ["flow", "level", "health", "armor", "ammo", "weapon", "keys", "wframe", "bob", "msg",
-            "kills", "total_kills", "items", "total_items", "secrets", "total_secrets", "t_min",
-            "t_sec", "automap", "debug"]
+HUD_KEYS = ["flow", "health", "armor", "ammo", "weapon", "wframe", "bob", "debug"]
 SHOT_COLS = G.SHOTGUN_COLS
 
 
@@ -102,10 +101,22 @@ WEAPON_TEST = ({"wprev": True}, {"wcycle": True}, {"wsel": 1}, {"wcycle": True},
 
 # Use points stand against the door or switch (the player box stops 0.25 tile short and use
 # reaches 0.75 tile ahead)
-LEVEL1_ROUTE = [(15.6, 8.5, "use"), (22.0, 8.5, None), (31.0, 8.5, None), (33.5, 13.5, None),
-                (33.5, 15.6, "use"), (33.5, 22.0, None), (33.5, 30.0, None), (40.5, 35.5, None),
-                (46.5, 42.5, None), (46.5, 30.5, None), (47.6, 30.5, "use"), (53.0, 30.5, None),
-                (58.5, 30.5, None), (59.5, 32.5, None), (60.6, 32.5, "use")]
+LEVEL1_ROUTE = [(9.5, 6.5, None), (11.5, 4.5, None), (13.6, 6.5, "use"),            # A
+                (18.5, 6.5, None), (21.5, 6.5, None), (24.5, 9.5, None), (18.5, 9.5, None),
+                (27.6, 7.5, "use"),                                                  # B
+                (33.5, 7.5, None), (40.5, 8.0, None), (43.6, 8.5, "use"),            # C
+                (50.5, 8.5, None), (54.5, 8.5, None), (54.5, 13.6, "use"),           # D
+                (54.5, 19.5, None), (54.5, 22.5, None), (48.4, 22.5, "use"),         # E
+                (44.5, 23.5, None), (30.4, 23.5, "use"),                             # F
+                (22.5, 23.5, None), (22.5, 21.5, None), (15.4, 21.5, "use"),         # G
+                (7.5, 21.5, None), (4.5, 25.5, None), (7.5, 27.0, None), (7.5, 28.4, "use"),  # H
+                (7.5, 38.5, None), (15.6, 38.5, "use"),                              # I
+                (25.5, 38.5, None), (32.6, 38.5, "use"),                             # J
+                (41.5, 38.5, None), (47.6, 38.5, "use"),                             # K
+                (56.5, 38.5, None), (56.5, 44.4, "use"),                             # L
+                (56.5, 50.5, None), (48.5, 54.5, None), (36.4, 54.5, "use"),         # M
+                (30.5, 54.5, None), (28.4, 54.5, "use")]                             # N
+LEVEL1_FACES = {13: "s", 16: "w", 18: "w", 21: "w", 25: "s", 33: "s", 36: "w", 38: "w"}
 
 
 def play_session(frames, assets, route=None, faces=None, levels=None, script=None):
@@ -118,7 +129,7 @@ def play_session(frames, assets, route=None, faces=None, levels=None, script=Non
     spans, zwall = [], [0xFFFF] * 320
     state = {}
     if route is None:
-        route, faces = LEVEL1_ROUTE, {4: "s"}
+        route, faces = LEVEL1_ROUTE, LEVEL1_FACES
     faces = faces or {}
     for k in range(frames):
         state["face"] = faces.get(state.get("wp", 0), "e")
@@ -131,7 +142,7 @@ def play_session(frames, assets, route=None, faces=None, levels=None, script=Non
 def write_trace(path, frames, assets, route=None, faces=None, levels=None, script=None):
     """Runs the autopilot session, writes the trace, returns the per-frame records.
     faces: waypoint index -> direction ("e", "s", "w", "n") a "use" point faces (default
-    "e"); levels: the Game's level list (the heights session plays level 3 as level 1);
+    "e"); levels: the Game's level list (the finale session plays level_finale() as level 1);
     script: (frames, Snapshot) pairs played instead of the autopilot (frames is then their
     total). Defaults: the level-1 route of the game session."""
     lines = []
@@ -146,8 +157,6 @@ def write_trace(path, frames, assets, route=None, faces=None, levels=None, scrip
         lines.append("N %d %s" % (len(snd), " ".join("%d %d %d %d" % e for e in snd)))
         hud = g.hud()
         lines.append("H " + " ".join(str(int(hud[key])) for key in HUD_KEYS) + " %d" % g.tint())
-        # Effects register: light offsets of the four light types, animation frame
-        lines.append("X %d %d %d %d %d" % (tuple(g.lmod()) + (g.anim(),)))
         lines.append("I %d %s %s" % (len(spans), " ".join("%d %d %d %d" % e for e in spans),
                                      " ".join(str(zwall[c]) for c in SHOT_COLS)))
         records.append(snapshot_of(g, image))
@@ -159,10 +168,8 @@ def write_trace(path, frames, assets, route=None, faces=None, levels=None, scrip
 def snapshot_of(g, image):
     """What later golden cases need from one frame of the session."""
     return {"flow": g.flow, "hud": g.hud(), "cam": (g.cam_x, g.cam_y, g.angle, g.view_eye()),
-            "fx": (g.lmod(), g.anim()),
-            "player": (g.px, g.py, g.angle), "doors": g.render_doors(),
-            "sprites": g.sprite_table(), "tiles": list(g.tiles), "seen": set(g.seen),
-            "keys": key_positions(g), "image": image}
+            "doors": g.render_doors(), "sprites": g.sprite_table(), "tiles": list(g.tiles),
+            "image": image}
 
 
 def hex_image(image):
@@ -187,17 +194,11 @@ def write_sprite_cases(path, cases):
 
 
 def write_overlay_cases(path, cases):
-    """cases: list of (name, hud, cam_x, cam_y, angle, tiles, seen, keys, debug, base, expected)."""
+    """cases: list of (name, hud, debug, base, expected)."""
     out = []
-    for k, (name, hud, cx, cy, ang, tiles, seen, keys, dbg, base, exp) in enumerate(cases):
+    for k, (name, hud, dbg, base, exp) in enumerate(cases):
         out.append("C %d %s" % (k, name))
         out.append("H " + " ".join(str(int(hud[key])) for key in HUD_KEYS))
-        out.append("K %d %d %d" % (cx, cy, ang))
-        out.append("M " + " ".join("%06X" % t for t in tiles))
-        out.append("V")
-        for y in range(64):
-            out.append("".join("1" if (x, y) in seen else "0" for x in range(64)))
-        out.append("A %d %s" % (len(keys), " ".join("%d %d %d" % e for e in keys)))
         out.append("D " + " ".join(str(v) for v in dbg))
         out.append("B")
         out.append(hex_image(base))
@@ -209,22 +210,16 @@ def write_overlay_cases(path, cases):
 
 def write_frame_cases(path, cases):
     """Whole frames for tb_frame_renderer (walls, sprites, overlay).
-    cases: (name, clear, record, debug, expected image, spans). clear = 1: the testbench
-    pulses seen_clear first (a level load); 0 keeps the previous case's seen set."""
+    cases: (name, record, debug, expected image, spans)."""
     out = []
-    for k, (name, clear, r, dbg, exp, spans) in enumerate(cases):
+    for k, (name, r, dbg, exp, spans) in enumerate(cases):
         cx, cy, ang, eye = r["cam"]
-        px, py, pang = r["player"]
-        out.append("C %d %s %d" % (k, name, clear))
+        out.append("C %d %s" % (k, name))
         out.append("K %d %d %d %d" % (cx, cy, ang, eye))
-        out.append("L %d %d %d" % (px, py, pang))
-        lmod, anim = r["fx"]
-        out.append("X %d %d %d %d %d" % (tuple(lmod) + (anim,)))
         out.append("O %d %s" % (len(r["doors"]), " ".join("%d %d %d" % d for d in r["doors"])))
         st = r["sprites"]
         out.append("P %d %s" % (len(st), " ".join("%d %d %d %d %d %d %d" % e for e in st)))
         out.append("H " + " ".join(str(int(r["hud"][key])) for key in HUD_KEYS))
-        out.append("A %d %s" % (len(r["keys"]), " ".join("%d %d %d" % e for e in r["keys"])))
         out.append("D " + " ".join(str(v) for v in dbg))
         out.append("M " + " ".join("%06X" % t for t in r["tiles"]))
         out.append("E")
@@ -251,8 +246,3 @@ def write_mixer_case(path, samples=6000):
         out.append("O %d %d" % (left, right))
     with open(path, "w", encoding="ascii", newline="\n") as f:
         f.write("\n".join(out) + "\n")
-
-
-def key_positions(g):
-    return [(a.health, a.x >> 10, a.y >> 10) for a in g.actors
-            if a.active and a.type == A.ITEM and a.health in (A.I_KEY1, A.I_KEY2)]

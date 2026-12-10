@@ -37,7 +37,7 @@
 --                 Read latency: rsp_valid_o CYCLES + 2 cycles after the
 --                 command is accepted (4 at CYCLES = 2), in order.
 --
--- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std, UNISIM,
+-- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std,
 --                 UNISIM (ODDR)
 --
 -- Revision:

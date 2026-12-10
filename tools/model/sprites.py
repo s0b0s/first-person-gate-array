@@ -23,7 +23,8 @@ Drawn far to near (by depth, larger first; ties keep table order). A pixel is dr
 z < wall z, within the window of the column's last clip entry with entry z <= sprite z (rows
 0..239 if none), and texel != 255. u = ((x * 256 + 128 - left) * step) >> 8, v likewise from
 the sprite's first row (even if hidden), both clamped to the frame size.
-Spans (next frame's hitscan): (actor index, x0, x1, z) of every drawn target sprite.
+Spans (next frame's hitscan): (actor index, x0, x1, z) of every target sprite on screen (before
+the wall and clip tests, so a target hidden behind a wall still gets one).
 """
 
 from render import div_sat, N_LH, LH_MAX, M_TS, LIGHT_SHIFT, COS, SIN, W, H, HORIZON

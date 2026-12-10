@@ -15,8 +15,8 @@
 --                   -> pixel write port (to the SRAM pixel FIFO)
 --                 The ray engine runs ahead; the rasterizer's SRAM writes
 --                 set the pace (about 480 clocks per column). Ray engine
---                 owns tile map port A; the rasterizer uses port B while
---                 busy_o is high.
+--                 owns tile map port A; the rasterizer reads port B
+--                 while the frame is drawn.
 --                 RAMs written by the ray engine, read by sprites and game
 --                 (1-clock reads):
 --                   z-buffer  320 x 16, Q6.10: wall (or closing edge) z
@@ -25,10 +25,9 @@
 --                             edge, nearest first), address column & entry
 --                             (5,120 words, about 4.5 BRAM36)
 --                   counts    320 x 5: clip entries per column
---                 Frame inputs (pos, angle, eye, doors, fx, buf) must be
---                 stable from start_i to done_o. fx_i (light offsets,
---                 animation frame) feeds both engines. cycles_o: clocks
---                 of the last frame (debug overlay).
+--                 Frame inputs (pos, angle, eye, doors, buf) must be
+--                 stable from start_i to done_o; done_o is the
+--                 rasterizer's done (every pixel handed to the port).
 --                 Clock domain: clk_i (system).
 --
 -- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std,
@@ -40,6 +39,7 @@
 -- Revision 1.00 - First working version
 -- Revision 2.10 - Effects: fx_i to both engines, angle to the
 --                 rasterizer (2.00: spans, clip RAM and clip counts)
+-- Revision 2.20 - One level: no fx_i, angle to the rasterizer or cycles_o
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -59,7 +59,6 @@ entity render_top is
 		angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0); -- View angle
 		eye_i: in std_logic_vector(EYE_BITS - 1 downto 0); -- Eye height 0..127 (floor + eye)
 		doors_i: in std_logic_vector(DOORS_BITS - 1 downto 0); -- Door table
-		fx_i: in std_logic_vector(FX_BITS - 1 downto 0); -- Light type offsets, animation frame
 		buf_i: in std_logic; -- Framebuffer to draw
 		-- Tile map: port A (ray engine) and the renderer's use of port B
 		map_a_addr_o: out std_logic_vector(11 downto 0);
@@ -78,11 +77,7 @@ entity render_top is
 		clip_rdata_o: out std_logic_vector(CLIP_BITS - 1 downto 0);
 		ccount_raddr_i: in std_logic_vector(8 downto 0); -- Column
 		ccount_rdata_o: out std_logic_vector(4 downto 0);
-		seen_we_o: out std_logic; -- Minimap: the ray engine visited ...
-		seen_addr_o: out std_logic_vector(11 downto 0); -- ... this cell
-		busy_o: out std_logic; -- Frame in progress
-		done_o: out std_logic; -- Pulse: every pixel handed to the pixel port
-		cycles_o: out std_logic_vector(23 downto 0) -- Clocks the last frame took
+		done_o: out std_logic -- Pulse: every pixel handed to the pixel port
 	);
 end render_top;
 
@@ -97,7 +92,6 @@ architecture arch of render_top is
 			angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0);
 			eye_i: in std_logic_vector(EYE_BITS - 1 downto 0);
 			doors_i: in std_logic_vector(DOORS_BITS - 1 downto 0);
-			fx_i: in std_logic_vector(FX_BITS - 1 downto 0);
 			map_addr_o: out std_logic_vector(11 downto 0);
 			map_data_i: in std_logic_vector(23 downto 0);
 			desc_valid_o: out std_logic;
@@ -112,8 +106,6 @@ architecture arch of render_top is
 			ccount_we_o: out std_logic;
 			ccount_addr_o: out std_logic_vector(8 downto 0);
 			ccount_data_o: out std_logic_vector(4 downto 0);
-			seen_we_o: out std_logic;
-			seen_addr_o: out std_logic_vector(11 downto 0);
 			busy_o: out std_logic;
 			done_o: out std_logic
 		);
@@ -125,8 +117,6 @@ architecture arch of render_top is
 			start_i: in std_logic;
 			pos_x_i: in std_logic_vector(POS_BITS - 1 downto 0);
 			pos_y_i: in std_logic_vector(POS_BITS - 1 downto 0);
-			angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0);
-			fx_i: in std_logic_vector(FX_BITS - 1 downto 0);
 			buf_i: in std_logic;
 			desc_valid_i: in std_logic;
 			desc_ready_o: out std_logic;
@@ -179,10 +169,7 @@ architecture arch of render_top is
 	signal cc_wdata: std_logic_vector(4 downto 0);
 	type count_ram_t is array (0 to 511) of std_logic_vector(4 downto 0);
 	signal count_ram: count_ram_t := (others => (others => '0'));
-	signal raster_busy, raster_done: std_logic;
-	signal busy: std_logic := '0';
-	signal count: unsigned(23 downto 0) := (others => '0');
-	signal cycles: unsigned(23 downto 0) := (others => '0');
+	signal raster_done: std_logic;
 begin
 	rays: ray_engine
 		port map (
@@ -194,7 +181,6 @@ begin
 			angle_i => angle_i,
 			eye_i => eye_i,
 			doors_i => doors_i,
-			fx_i => fx_i,
 			map_addr_o => map_a_addr_o,
 			map_data_i => map_a_data_i,
 			desc_valid_o => ray_valid,
@@ -209,8 +195,6 @@ begin
 			ccount_we_o => cc_we,
 			ccount_addr_o => cc_waddr,
 			ccount_data_o => cc_wdata,
-			seen_we_o => seen_we_o,
-			seen_addr_o => seen_addr_o,
 			busy_o => open,
 			done_o => open
 		);
@@ -239,8 +223,6 @@ begin
 			start_i => start_i,
 			pos_x_i => pos_x_i,
 			pos_y_i => pos_y_i,
-			angle_i => angle_i,
-			fx_i => fx_i,
 			buf_i => buf_i,
 			desc_valid_i => fifo_valid,
 			desc_ready_o => fifo_ready,
@@ -250,7 +232,7 @@ begin
 			pix_valid_o => pix_valid_o,
 			pix_ready_i => pix_ready_i,
 			pix_data_o => pix_data_o,
-			busy_o => raster_busy,
+			busy_o => open,
 			done_o => raster_done
 		);
 
@@ -288,29 +270,5 @@ begin
 		end if;
 	end process;
 
-	-- Frame busy flag and render time
-	process(clk_i, rst_i)
-	begin
-		if (rst_i = '1') then
-			busy <= '0';
-			count <= (others => '0');
-			cycles <= (others => '0');
-		elsif rising_edge(clk_i) then
-			if (start_i = '1') then
-				busy <= '1';
-				count <= (others => '0');
-			elsif (busy = '1') then
-				if (raster_done = '1') then
-					busy <= '0';
-					cycles <= count + 1;
-				elsif (count /= x"FFFFFF") then
-					count <= count + 1;
-				end if;
-			end if;
-		end if;
-	end process;
-
-	busy_o <= busy;
 	done_o <= raster_done;
-	cycles_o <= std_logic_vector(cycles);
 end arch;

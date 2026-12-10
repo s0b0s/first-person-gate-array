@@ -16,8 +16,11 @@
 --                   processes copy theirs onto signals, and the finishing
 --                   process waits 1 ns and adds them before tb_finish.
 --                 - tb_finish: prints "TB_RESULT <name> PASS checks=<n>"
---                   (parsed by scripts/run_sim.py) or a failure, then stops.
---                 - hex and integer formatting for messages.
+--                   (parsed by scripts/run_sim.py) and stops, or reports
+--                   a failure (any error, or no checks at all).
+--                 - tb_print: one line of text to the simulator console.
+--                 - to_hex: hex text of a std_logic_vector or unsigned for
+--                   messages ('X' for a digit with undefined bits).
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
 --                 std.textio, std.env (VHDL-2008)
@@ -26,6 +29,7 @@
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type
+-- Revision 1.02 - Header lists tb_print and to_hex
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------

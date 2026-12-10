@@ -83,7 +83,7 @@ set waivers {
 	{METHODOLOGY SYNTH-5 "Small memories in distributed RAM on purpose"}
 	{METHODOLOGY SYNTH-6 "Advisory: block RAM output registers; timing is met"}
 	{METHODOLOGY SYNTH-9 "Small multipliers in LUTs on purpose"}
-	{METHODOLOGY TIMING-47 "clk_sys and clk_pix are declared asynchronous on purpose: they meet only in the display controller's synchronizers and dual-clock line buffer"}
+	{METHODOLOGY TIMING-47 "clk_sys and clk_pix are declared asynchronous on purpose: they meet only in the display controller's synchronizers and its dual-clock line buffer and palette RAM"}
 }
 foreach w $waivers {
 	create_waiver -type [lindex $w 0] -id [lindex $w 1] -description [lindex $w 2] -user build
@@ -135,7 +135,7 @@ report_methodology -file [file join $out ${top}_methodology.rpt]
 # Resets are inactive in normal operation (the power estimate otherwise assumes they toggle)
 set_switching_activity -deassert_resets
 report_power -file [file join $out ${top}_power.rpt]
-# SRAM interface paths in detail (for the hand check in the SRAM doc)
+# SRAM interface paths in detail (for the hand check in constraints/cmod_a7_shooter.xdc)
 report_timing -to [get_ports {sram_a[*] sram_dq[*] sram_we_n sram_oe_n}] -max_paths 4 \
 	-file [file join $out ${top}_sram_out.rpt]
 report_timing -from [get_ports {sram_dq[*]}] -max_paths 4 -file [file join $out ${top}_sram_in.rpt]

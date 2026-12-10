@@ -258,8 +258,8 @@ begin
 		wait for 1 ns;
 		check(rst_out = '0', "reset_sync released after 3 edges", checks, errors);
 
-		-- pulse_sync: 20 pulses spaced 25 fast cycles apart (above the
-		-- 5 slow-cycle minimum) all arrive
+		-- pulse_sync: 20 pulses spaced 26 fast cycles apart (well above the
+		-- toggle's round trip through both synchronizers) all arrive
 		for i in 1 to 20 loop
 			wait until rising_edge(clk_a);
 			pulse_a <= '1';

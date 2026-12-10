@@ -12,7 +12,9 @@
 -- Description:    Self-checking testbench for uart_tx and uart_rx:
 --                 1. 1 Mbaud loopback (tx1 -> rx1): 256 bytes back to back,
 --                    in order, no idle gap between frames.
---                 2. tx1 bit timing: every bit of a 0x55 frame is 1000 ns.
+--                 2. tx1 bit timing: the first frame (0x00) holds the line
+--                    low 9000 ns (start and 8 data bits); its stop bit and
+--                    the next frame's start bit last 1000 ns each.
 --                 3. 115,200 baud loopback (tx2 -> rx2): 8 bytes.
 --                 4. rx3 (1 Mbaud) from a source 3% slow and 3% fast.
 --                 5. A low stop bit gives frame_err and no byte; a break gives
@@ -33,6 +35,7 @@
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type
 -- Revision 1.02 - 12 Mbaud paths
+-- Revision 1.03 - Header describes the bit timing check on a 0x00 frame
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -315,7 +318,7 @@ begin
 		wait;
 	end process;
 
-	-- Stimulus for paths 2 and 3 and the bit timing check
+	-- Stimulus for path 2 and the bit timing check (path 3 has its own process)
 	process
 		variable t0, t1: time;
 		variable checks, errors: natural := 0;

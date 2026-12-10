@@ -47,7 +47,7 @@ ONLY = [f for f in os.environ.get("SIM_ONLY", "").split(",") if f]
 GENERICS = os.environ.get("SIM_GENERIC", "").split()
 VIVADO_BIN = Path(os.environ.get("VIVADO_BIN", "D:/Xilinx/2025.1/Vivado/bin"))
 # Longest runs first, so they start while the short ones are still being elaborated
-SLOW_FIRST = ["tb_shooter_top", "tb_game_core", "tb_game_top", "tb_bringup_top", "tb_asset_loader"]
+SLOW_FIRST = ["tb_shooter_top", "tb_game_core", "tb_bringup_top", "tb_asset_loader"]
 
 
 def tool(name):

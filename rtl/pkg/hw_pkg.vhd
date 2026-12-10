@@ -77,7 +77,7 @@ end package hw_pkg;
 
 package body hw_pkg is
 	function cycles_ns(clk_hz: natural; t_ns: natural) return natural is
-		-- Work in units of kHz so 100 MHz x 20 ms stays inside 32 bits
+		-- Work in units of kHz so 100 MHz x 20 us stays inside a natural (KHZ * t_ns < 2^31)
 		constant KHZ: natural := clk_hz / 1000;
 	begin
 		return (KHZ * t_ns + 999_999) / 1_000_000; -- kHz x ns / 10^6, rounded up

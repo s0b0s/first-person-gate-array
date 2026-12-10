@@ -10,21 +10,29 @@
 -- Target Devices: Simulation only (Vivado xsim)
 -- Tool versions:  Vivado 2025.1 xsim, VHDL-2008
 -- Description:    Self-checking testbench for sprite_engine against
---                 tools/model/sprites.py. Cases from
---                 sim/golden/sprite_cases.txt (session frames),
---                 sprite_stress.txt (full table, near limit, equal depths,
---                 screen edges, none) and sprite4_cases.txt (sprites on raised
---                 floors, clipped by height edges). Per case it loads camera,
---                 sprite table (7 fields with the floor height), wall z-buffer
---                 and clip lists into 1-clock RAMs, serves texels from
---                 build/art.bin (random grants, data 4 clocks later) and makes
---                 the pixel port ready READY_PCT percent of clocks. Checks:
+--                 tools/model/sprites.py. Cases from sim/golden/:
+--                 sprite_cases.txt (level 1 session frames),
+--                 sprite_stress.txt (tools/model/sprite_stress.py: full
+--                 table, near limit, behind the camera, equal depths,
+--                 fullbright and darkened, screen edges, near walls) and
+--                 sprite4_cases.txt (finale session frames with each
+--                 column's clip list; the flat levels give none). Format
+--                 per case: C, K camera, P table, Z wall z, L clip lists,
+--                 B base image, E expected image, Q spans (golden2.py).
+--                 Per case it loads camera, sprite table (7 fields with the
+--                 floor height), wall z-buffer and clip lists into 1-clock
+--                 RAMs, serves texels from build/art.bin (174,080 bytes;
+--                 grants GNT_PCT percent of clocks, data 4 clocks later),
+--                 alternates the buffer bit and makes the pixel port ready
+--                 READY_PCT percent of clocks. Checks:
 --                 - base image plus pixel writes equals the expected image;
 --                   every write has the right buffer bit
 --                 - pixels_o equals the write count (saturated)
 --                 - span list equals the golden one; the previous frame's
---                   span count stays readable until done
---                 - one done_o per frame, busy_o low afterwards
+--                   span count is still readable just after start
+--                 - busy_o after start, done_o within 10 ms, one done_o per
+--                   frame, busy_o low afterwards
+--                 - no texel reads outside the art
 --                 Prints the clocks per case.
 --                 RUN_VARIANTS: READY_PCT=60 READY_PCT=100
 --
@@ -38,6 +46,7 @@
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type;
 --                 captured pixels in a signal of the capture process
+-- Revision 1.02 - Finale session cases, 174,080-byte art
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -55,7 +64,7 @@ entity tb_sprite_engine is
 	generic(
 		GOLDEN_FILE: string := "../../sim/golden/sprite_cases.txt"; -- Relative to the run directory
 		STRESS_FILE: string := "../../sim/golden/sprite_stress.txt";
-		HEIGHTS_FILE: string := "../../sim/golden/sprite4_cases.txt";
+		SPRITE4_FILE: string := "../../sim/golden/sprite4_cases.txt";
 		ART_FILE: string := "../../build/art.bin";
 		READY_PCT: natural := 60; -- Pixel port ready probability, percent
 		GNT_PCT: natural := 50 -- Read grant probability, percent
@@ -101,7 +110,7 @@ architecture arch of tb_sprite_engine is
 
 	constant PERIOD: time := 10 ns;
 	constant PIXEL_COUNT: natural := 320 * 240;
-	constant ART_BYTES: natural := 196_608;
+	constant ART_BYTES: natural := 174_080;
 	constant LATENCY: natural := 4; -- Clocks from the grant edge to rvalid
 
 	type char_file_t is file of character;
@@ -358,7 +367,7 @@ begin
 			elsif (fi = 1) then
 				file_open(cases_f, STRESS_FILE, read_mode);
 			else
-				file_open(cases_f, HEIGHTS_FILE, read_mode);
+				file_open(cases_f, SPRITE4_FILE, read_mode);
 			end if;
 			while (not endfile(cases_f)) loop
 				-- C k
@@ -409,8 +418,9 @@ begin
 					read(l, n);
 					z_ram(x) <= std_logic_vector(to_unsigned(n, 16));
 				end loop;
-				-- L lines (clip lists, heights file only): L col n (z top bot) x n;
-				-- every other column has no entries. Then B and the base image.
+				-- L lines (clip lists, sprite4 file only): L col n (z top bot) x n;
+				-- every other column has no entries (the flat levels give none).
+				-- Then B and the base image.
 				cnt := (others => 0);
 				loop
 					readline(cases_f, l);

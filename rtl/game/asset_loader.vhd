@@ -10,11 +10,13 @@
 -- Target Devices: Digilent Cmod A7-35T, Artix-7 FPGAs
 -- Tool versions:  Vivado 2025.1, VHDL-93
 -- Description:    Loader jobs from the flash game data:
---                   art job    item 8 (sprite art, 196,608 bytes) copied
---                              byte by byte into SRAM at ART_BASE
---                   level job  item 1..3: 4096 tile words into the tile
---                              map (port B), 32 actor records (unused
---                              slots zeroed) and the start pose
+--                   art job    item 8 (sprite art, 50 frames, 174,080
+--                              bytes) copied byte by byte into SRAM at
+--                              ART_BASE
+--                   level job  item level_i (the game data holds level 1
+--                              only): 4096 tile words into the tile map
+--                              (port B), 32 actor records (unused slots
+--                              zeroed) and the start pose
 --                 Game data at FLASH_DATA_BASE (make_gamedata.py), little
 --                 endian: 0..7 "FPGADATA", 8..9 data ID, 10..11 entry
 --                 count N, then N 12-byte entries (u32 id, u32 offset from
@@ -33,7 +35,7 @@
 --                 with another bitstream), N = 0 or a missing id set
 --                 error_o (held until the next start), no done_o.
 --                 Clock domain: clk_i (system). Flash-bound (3.1 MB/s):
---                 about 4 ms per level, 64 ms for the art.
+--                 about 4 ms per level, 61 ms for the art (tb_shooter_top).
 --
 -- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std, hw_pkg,
 --                 render_types_pkg, game_tables_pkg (DATA_ID)
@@ -43,6 +45,7 @@
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Plain signals instead of records; one-process state machine
 -- Revision 1.02 - Data ID check (game data built with this bitstream only)
+-- Revision 1.03 - Header: one level in the game data, 174,080-byte art
 -- Additional Comments:
 --                 Items must be shorter than 2^18 bytes. A start pulse
 --                 while busy is ignored.
@@ -60,7 +63,7 @@ entity asset_loader is
 		rst_i: in std_logic; -- Asynchronous reset, active high
 		art_start_i: in std_logic; -- Pulse: copy the art item into SRAM
 		level_start_i: in std_logic; -- Pulse: load level level_i
-		level_i: in std_logic_vector(1 downto 0); -- Level 1..3
+		level_i: in std_logic_vector(1 downto 0); -- Level number (1, the only level)
 		-- flash_reader request port
 		req_valid_o: out std_logic;
 		req_ready_i: in std_logic;
@@ -209,7 +212,7 @@ begin
 						ld_state <= LD_HDR_REQ;
 					elsif (level_start_i = '1') then
 						art <= '0';
-						id <= "000000" & level_i; -- Levels 1..3 are directory ids 1..3
+						id <= "000000" & level_i; -- Level 1 is directory id 1
 						err <= '0';
 						ld_state <= LD_HDR_REQ;
 					end if;

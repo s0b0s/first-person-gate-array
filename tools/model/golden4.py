@@ -1,22 +1,21 @@
-"""Golden files for heights and ramps, written by build_assets.py.
+"""Renderer goldens and the finale session, written by build_assets.py.
 
     ray4_maps.txt    tile maps of the poses: "M <level>" then 4096 hex tile words
     ray4_poses.txt   one pose per line (decimal): map level, px, py, angle, eye, door count,
-                     (x y open) x 8, then lmod of light types 0..3 and anim
+                     (x y open) x 8
     ray4_spans.txt   per pose, per column: "C <pose> <col> <z> <spans> <clips> <rx> <ry>",
                      then one line per span "S kind y0 y1 e tex_id tex_col v0 tex_step light side"
                      (unused fields 0) and one per clip entry "L z top bot"
     frame4_<k>.txt   walls, floors and ceilings of pose k (240 lines of 640 hex digits)
-    sprite4_cases.txt  like sprite_cases.txt plus the clip lists
+    sprite4_cases.txt  like sprite_cases.txt, from the finale session, plus the clip lists
                      ("L <col> <n> (z top bot) x n" for every column with entries)
-    game4_trace.txt  1,500-frame autopilot session on level 3 (stairs, ramp, raised hall,
-                     falls, combat), game2_trace.txt format; level 3 plays as level 1
-    game4d_trace.txt scripted session on the directed test map (level.level_test(), map
-                     level 9, build/level9.bin): steps of 16 and 24, falls, a -y ramp, the
-                     headroom limit; plays as level 1
+    game4_trace.txt  1,500-frame autopilot session on the finale test level
+                     (level.level_finale(), loaded as level 1): the locked door, the Boss's
+                     key, the exit switch and the end screen, back to the title, a second
+                     load, a death and a restart; game2_trace.txt format
 
-A closed window's clip entries are stored as (z, 1, 0) (render.Column.edge), so top and
-bottom fit in 8 bits.
+The levels are flat, so no column has clip entries; a closed window's clip entries would be
+stored as (z, 1, 0) (render.Column.edge), so top and bottom fit in 8 bits.
 """
 
 import build_assets as B
@@ -25,69 +24,26 @@ import level as L
 import render
 import sprites
 
-# The heights session on level 3 (see golden2.autopilot)
-LEVEL3_ROUTE = [(7.5, 29.0, None), (7.5, 26.7, None), (9.5, 30.5, None), (14.6, 31.5, "use"),
-                (17.5, 31.5, None), (20.5, 31.5, None), (21.5, 38.5, None), (22.5, 21.0, None),
-                (22.5, 18.4, "use"), (22.5, 14.5, None), (30.5, 14.5, None), (36.5, 14.5, None),
-                (41.5, 13.5, None), (38.5, 13.5, None)]
-LEVEL3_FACES = {3: "e", 8: "n"}
+# The finale session (see golden2.autopilot): the locked door refuses the player; the weak
+# Boss dies and gives its key; the locked door opens and the switch ends the level; then
+# (after the end screen, the title and a second load) the weak Boss again and the strong
+# one, which kills the player
+FINALE_ROUTE = [(10.6, 6.5, "use"), (7.5, 7.0, None), (7.5, 9.7, "use"), (7.5, 13.0, None),
+                (7.5, 8.0, None), (10.6, 6.5, "use"), (13.5, 6.5, None), (14.6, 6.5, "use"),
+                (7.5, 7.0, None), (7.5, 9.7, "use"), (7.5, 13.0, None), (7.5, 21.6, "use"),
+                (7.5, 26.0, None)]
+FINALE_FACES = {2: "s", 9: "s", 11: "s"}
 TRACE_FRAMES = 1500
 
 
-def heights_poses():
-    """(map level, Frame) poses on level 3 that exercise every height case."""
-    q = B.q16
-    return [
-        (3, render.Frame(q(7.5), q(33.5), 768)),                                # stairs ahead
-        (3, render.Frame(q(12.6), q(31.5), 0, doors=[(15, 31, 64)])),           # along the ramp
-        (3, render.Frame(q(7.5), q(26.6), 230, eye=24 + 32)),                   # down from the platform
-        (3, render.Frame(q(22.5), q(28.5), 256, eye=16 + 32)),                  # raised hall ahead
-        (3, render.Frame(q(36.5), q(10.5), 64, eye=24 + 32)),                   # over the pit
-        (3, render.Frame(q(38.5), q(44.5), 0)),                                 # dais in the arena
-        (3, render.Frame(q(16.7), q(31.5), 0, eye=5 + 32)),                     # standing on the ramp
-        (3, render.Frame(q(41.5), q(13.5), 512, eye=16)),                       # ducked in the pit
-        (3, render.Frame(q(7.5), q(29.02), 768, eye=8 + 32)),                   # nose on a riser
-        (3, render.Frame(q(17.6), q(31.5), 512, eye=12 + 32)),                  # down the ramp
-    ]
-
-
-def test_map_poses():
-    """Poses on the directed test map (level 9): the -y ramp seen from below (its direction
-    field 3 must not select ceiling flat 3) and from the top, and the 24 step."""
-    q = B.q16
-    return [
-        (9, render.Frame(q(17.5), q(10.5), 768)),
-        (9, render.Frame(q(17.5), q(6.5), 256, eye=8 + 32)),
-        (9, render.Frame(q(11.5), q(4.5), 0)),
-        (9, render.Frame(q(2.6), q(10.5), 0)),                 # along the ramp chain: > 16 edges
-    ]
-
-
-def effect_poses():
-    """Light effect poses: sky over the flat maze's slime pit (animated slime walls) and over
-    the level-3 arena during a strobe, the flickering hall and the glowing room during a
-    muzzle flash (offsets from render.light_mods)."""
-    q = B.q16
-    return [
-        (1, render.Frame(q(36.5), q(56.5), 768, lmod=render.light_mods(5, False), anim=1)),
-        (3, render.Frame(q(36.0), q(34.0), 128, lmod=render.light_mods(20, False), anim=2)),
-        (3, render.Frame(q(22.5), q(24.5), 256, eye=16 + 32, lmod=render.light_mods(0, False), anim=3)),
-        (3, render.Frame(q(38.5), q(16.5), 0, eye=24 + 32, lmod=render.light_mods(24, True), anim=0)),
-    ]
-
-
 def all_poses():
-    """The flat maze poses of game_top (their images equal its goldens but for one
-    pixel), then the heights poses, the test-map poses and the effects poses."""
-    maze = L.level_maze()
-    return ([(1, fr) for fr in B.test_poses(maze)] + heights_poses() + test_map_poses() +
-            effect_poses())
+    """The level-1 poses (map level, Frame)."""
+    return [(1, fr) for fr in B.test_poses(L.level1())]
 
 
 def write_ray_goldens(golden, walls, flats, lights, preview=None):
     """Maps, poses, spans and frame images; returns (pose count, divider operand pairs)."""
-    maps = {1: L.level_maze().tile_words(),  # map 1: game_top's flat maze
-            3: L.level3().tile_words(), 9: L.level_test().tile_words()}
+    maps = {1: L.level1().tile_words()}
     with open(golden / "ray4_maps.txt", "w", encoding="ascii", newline="\n") as f:
         for n, tiles in sorted(maps.items()):
             f.write("M %d\n" % n)
@@ -100,7 +56,6 @@ def write_ray_goldens(golden, walls, flats, lights, preview=None):
         fields = [m, fr.px, fr.py, fr.angle, fr.eye, len(fr.doors)]
         for d in doors[:render.DOORS_MAX]:
             fields += list(d)
-        fields += list(fr.lmod) + [fr.anim]
         pose_lines.append(" ".join(str(v) for v in fields))
         image, descs = render.render_frame(fr, maps[m], walls, flats, lights)
         with open(golden / ("frame4_%d.txt" % k), "w", encoding="ascii", newline="\n") as f:
@@ -131,8 +86,7 @@ def write_ray_goldens(golden, walls, flats, lights, preview=None):
 
 
 def write_sprite_cases(path, records, frames_wanted, walls, flats, lights, blob, table):
-    """Sprite engine cases from the heights session: frames with sprites on raised floors and
-    behind ledges; includes each column's clip list."""
+    """Sprite engine cases from the finale session; includes each column's clip list."""
     out = []
     n = 0
     for k in frames_wanted:
@@ -140,7 +94,7 @@ def write_sprite_cases(path, records, frames_wanted, walls, flats, lights, blob,
         if not r["sprites"]:
             continue
         cx, cy, ang, eye = r["cam"]
-        fr = render.Frame(cx, cy, ang, eye, r["doors"], *r["fx"])
+        fr = render.Frame(cx, cy, ang, eye, r["doors"])
         base, descs = render.render_frame(fr, r["tiles"], walls, flats, lights)
         zwall = [d["z"] for d in descs]
         clips = [d["clips"] for d in descs]
@@ -166,81 +120,7 @@ def write_sprite_cases(path, records, frames_wanted, walls, flats, lights, blob,
     return n
 
 
-def clipped_scenes():
-    """Hand-placed sprites on level 3 where the height windows must clip them: (name, Frame,
-    [(x, y in tiles, art frame)]). Every sprite stands on the floor under its center."""
-    q = B.q16
-    return [
-        ("pit", render.Frame(q(36.5), q(10.5), 64, eye=24 + 32), [(41.5, 13.5, 0), (42.7, 14.6, 9)]),
-        ("dais", render.Frame(q(38.5), q(44.5), 0), [(51.5, 44.5, 0), (46.5, 45.5, 27), (51.0, 42.0, 18)]),
-        ("lowceil", render.Frame(q(22.5), q(28.5), 256, eye=16 + 32), [(21.5, 38.5, 27), (24.5, 41.5, 18)]),
-        ("platform", render.Frame(q(7.5), q(34.5), 768, eye=16), [(7.5, 26.6, 0), (5.5, 27.2, 9), (10.0, 28.5, 18)]),
-        ("ramp", render.Frame(q(12.6), q(31.5), 0, doors=[(15, 31, 64)]), [(17.2, 31.5, 0), (19.5, 31.5, 27)]),
-        ("stairs_duck", render.Frame(q(7.5), q(32.5), 768, eye=8), [(7.5, 27.0, 27), (8.5, 30.6, 0)]),
-    ]
-
-
-def write_clipped_sprite_cases(path, walls, flats, lights, blob, table):
-    """Sprite cases where clipping matters, in the sprite4_cases.txt format; appends to the file.
-    Returns (cases, pixels the clip windows hid in total)."""
-    import game as G
-    g = G.Game(levels=[L.level3(), L.level2(), L.level3()])
-    tiles = g.tiles
-    out = []
-    hidden = 0
-    with open(path, encoding="ascii") as f:
-        n = sum(1 for line in f if line.startswith("C "))
-    for name, fr, placed in clipped_scenes():
-        st = []
-        for i, (x, y, fm) in enumerate(placed):
-            sx, sy = int(round(x * 1024)), int(round(y * 1024))
-            light = render.tile_light(tiles[int(y) * 64 + int(x)])
-            st.append((i, sx, sy, fm, light, 2, g.floor_at(sx << 6, sy << 6)))
-        base, descs = render.render_frame(fr, tiles, walls, flats, lights)
-        zwall = [d["z"] for d in descs]
-        clips = [d["clips"] for d in descs]
-        exp = list(base)
-        spans, _ = sprites.draw_sprites(exp, st, fr.px, fr.py, fr.angle, fr.eye, zwall, blob, table,
-                                        lights, clips)
-        unclipped = list(base)
-        sprites.draw_sprites(unclipped, st, fr.px, fr.py, fr.angle, fr.eye, zwall, blob, table, lights)
-        hidden += sum(1 for a, b in zip(exp, unclipped) if a != b)
-        out.append("C %d %s" % (n, name))
-        out.append("K %d %d %d %d" % (fr.px, fr.py, fr.angle, fr.eye))
-        out.append("P %d %s" % (len(st), " ".join("%d %d %d %d %d %d %d" % e for e in st)))
-        out.append("Z " + " ".join(str(z) for z in zwall))
-        for x in range(320):
-            if clips[x]:
-                out.append("L %d %d %s" % (x, len(clips[x]), " ".join("%d %d %d" % c for c in clips[x])))
-        out.append("B")
-        out.append(golden2.hex_image(base))
-        out.append("E")
-        out.append(golden2.hex_image(exp))
-        out.append("Q %d %s" % (len(spans), " ".join("%d %d %d %d" % e for e in spans)))
-        n += 1
-    with open(path, "a", encoding="ascii", newline="\n") as f:
-        f.write("\n".join(out) + "\n")
-    return len(clipped_scenes()), hidden
-
-
-def directed_script():
-    """The scripted session on the test map (see level.level_test)."""
-    import game as G
-    S = G.Snapshot
-    return [(1, S()), (1, S(use=True)), (1, S(use=True)),     # title, briefing, load
-            (224, S(move=1)),                                 # east: up 16, down, up 24, down
-            (8, S(turn=32)),                                  # face south
-            (140, S(move=1)),                                 # up 8, down the ramp, ceilings 40 / 32
-            (16, S(turn=32)),                                 # face north
-            (60, S(move=1, run=True))]                        # back up the ramp
-
-
-def write_directed_trace(path, assets):
-    lv = L.level_test()
-    return golden2.write_trace(path, 0, assets, levels=[lv, lv, lv], script=directed_script())
-
-
 def write_game_trace(path, assets):
-    """The heights session; returns its per-frame records."""
-    return golden2.write_trace(path, TRACE_FRAMES, assets, LEVEL3_ROUTE, LEVEL3_FACES,
-                               [L.level3(), L.level2(), L.level3()])
+    """The finale session; returns its per-frame records."""
+    return golden2.write_trace(path, TRACE_FRAMES, assets, FINALE_ROUTE, FINALE_FACES,
+                               [L.level_finale()])

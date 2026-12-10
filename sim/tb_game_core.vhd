@@ -12,24 +12,14 @@
 -- Description:    Self-checking testbench for game_core against golden
 --                 traces of tools/model/game.py (in sim/golden/):
 --                 TRACE = 2: game2_trace.txt, 1,500 frames of autopilot
---                 (title, briefing, level 1 fights, pickups, doors, the
---                 level end, the score screen and the level 2 briefing).
---                 TRACE = 4: game4_trace.txt, 1,500 frames of the level 3
---                 heights session (stairs, ramp, raised hall, falls,
---                 fights, death); level 3 plays as level 1, so the loader
---                 supplies build/level3.bin for level 1.
---                 TRACE = 5: game4d_trace.txt, 451 frames on the test map
---                 (build/level9.bin): steps of 16 and 24 (the climb
---                 limit), falls, a ramp toward -y, 40-unit headroom.
---                 TRACE = 6: game5a_trace.txt, 164 frames on the alert map
---                 (build/level10.bin): a shot wakes only the Grunt around
---                 the corner, not the one behind a closed door nor the
---                 ambusher; after the door opens a second shot wakes it.
---                 TRACE = 7: game5b_trace.txt, 600 frames on the Boss-key
---                 map (build/level11.bin): the blue door refuses the
---                 player, the Boss's death gives the blue key, the door
---                 opens and the exit switch ends the level.
---                 RUN_VARIANTS: TRACE=2 TRACE=4 TRACE=5 TRACE=6 TRACE=7
+--                 (title, then level 1: fights, pickups, weapon drops,
+--                 doors).
+--                 TRACE = 4: game4_trace.txt, 1,500 frames on the finale
+--                 test level (level.level_finale(), loaded as level 1 from
+--                 build/level_finale.bin): the Boss's key, the locked
+--                 door and the exit switch, the score screen, the title,
+--                 a second run and a death with its restart.
+--                 RUN_VARIANTS: TRACE=2 TRACE=4
 --                 Models around the core:
 --                 - tile map, 4096 x 24 bits, 1-clock reads
 --                 - loader: on load_req_o reads build/level<n>.bin
@@ -41,11 +31,12 @@
 --                   PREVIOUS frame's renderer output (trace line I; wall z
 --                   only for the 7 shotgun columns, others read 65535)
 --                 Each frame: frame_start, snapshot 2 clocks later, wait
---                 for render_start, then compare the 91 state words (S),
+--                 for render_start, then compare the 80 state words (S),
 --                 CRC (R), sprite table (P, 7th field floor height), sound
---                 commands in order (N), 20 HUD fields and tint (H), fx_o
---                 (X: four light offsets, animation frame) and renderer
---                 registers (eye = min(127, z + eye) of word 5). Prints
+--                 commands in order (N), the 8 HUD fields and tint (H),
+--                 the music track and the renderer registers (eye =
+--                 min(127, z + eye) of word 5, the door table). A line
+--                 whose tag letter does not match fails its frame. Prints
 --                 clocks per frame (snapshot to render_start).
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
@@ -56,6 +47,7 @@
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type
 -- Revision 1.02 - Trace 7, the Boss-key map
+-- Revision 1.10 - One level: traces 2 and 4 only, line tags checked
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -69,7 +61,7 @@ use work.render_types_pkg.all;
 
 entity tb_game_core is
 	generic(
-		TRACE: natural := 2; -- 2: game2_trace.txt, 4: game4_trace.txt (level 3 as level 1), 5: game4d_trace.txt, 6: game5a_trace.txt, 7: game5b_trace.txt
+		TRACE: natural := 2; -- 2: game2_trace.txt, 4: game4_trace.txt (the finale test level as level 1)
 		GOLDEN_PREFIX: string := "../../sim/golden/game"; -- + "<TRACE>_trace.txt", relative to the run directory
 		LEVEL_PREFIX: string := "../../build/level" -- + "<n>.bin"
 	);
@@ -106,13 +98,9 @@ architecture arch of tb_game_core is
 			angle_o: out std_logic_vector(ANGLE_BITS - 1 downto 0);
 			eye_o: out std_logic_vector(EYE_BITS - 1 downto 0);
 			doors_o: out std_logic_vector(DOORS_BITS - 1 downto 0);
-			player_x_o: out std_logic_vector(POS_BITS - 1 downto 0);
-			player_y_o: out std_logic_vector(POS_BITS - 1 downto 0);
 			hud_o: out std_logic_vector(HUD_BITS - 1 downto 0);
-			keypos_o: out std_logic_vector(KEYPOS_BITS - 1 downto 0);
 			music_o: out std_logic_vector(1 downto 0);
 			tint_o: out std_logic_vector(1 downto 0);
-			fx_o: out std_logic_vector(FX_BITS - 1 downto 0);
 			spr_addr_i: in std_logic_vector(4 downto 0);
 			spr_data_o: out std_logic_vector(SPR_BITS - 1 downto 0);
 			spr_count_o: out std_logic_vector(5 downto 0);
@@ -130,58 +118,26 @@ architecture arch of tb_game_core is
 
 	constant PERIOD: time := 10 ns;
 	-- Frames in each trace (the count check catches a truncated file)
-	function trace_frames(t: natural) return natural is
-	begin
-		if (t = 5) then
-			return 451; -- tools/model/golden4.py directed_script()
-		elsif (t = 6) then
-			return 164; -- tools/model/golden5.py alert_script()
-		elsif (t = 7) then
-			return 600; -- tools/model/golden5.py BOSS_FRAMES
-		end if;
-		return 1500;
-	end function;
-	constant FRAMES: natural := trace_frames(TRACE);
+	constant FRAMES: natural := 1500;
 
-	-- Trace file: game2_trace.txt, game4_trace.txt, game4d_trace.txt for TRACE = 5,
-	-- game5a_trace.txt for 6, game5b_trace.txt for 7
-	function trace_name(t: natural) return string is
-	begin
-		if (t = 5) then
-			return GOLDEN_PREFIX & "4d_trace.txt";
-		elsif (t = 6) then
-			return GOLDEN_PREFIX & "5a_trace.txt";
-		elsif (t = 7) then
-			return GOLDEN_PREFIX & "5b_trace.txt";
-		end if;
-		return GOLDEN_PREFIX & integer'image(t) & "_trace.txt";
-	end function;
-	constant TRACE_FILE: string := trace_name(TRACE);
+	-- Trace file: game2_trace.txt or game4_trace.txt
+	constant TRACE_FILE: string := GOLDEN_PREFIX & integer'image(TRACE) & "_trace.txt";
 
-	-- Level file the loader supplies for level n (trace 4 plays level 3 as level 1;
-	-- traces 5, 6 and 7 play their test maps, build/level9.bin, level10.bin and
-	-- level11.bin, for every level)
-	function level_file(n: natural) return natural is
+	-- Level file the loader supplies for level n (trace 4 plays the finale test level as level 1)
+	function level_file(n: natural) return string is
 	begin
-		if (TRACE = 5) then
-			return 9;
-		elsif (TRACE = 6) then
-			return 10;
-		elsif (TRACE = 7) then
-			return 11;
+		if (TRACE = 4) then
+			return LEVEL_PREFIX & "_finale.bin";
 		end if;
-		if ((TRACE = 4) and (n = 1)) then
-			return 3;
-		end if;
-		return n;
+		return LEVEL_PREFIX & integer'image(n) & ".bin";
 	end function;
 	constant MAX_BAD: natural := 3; -- Stop after this many differing frames
 	type char_file_t is file of character;
 	type tiles_t is array (0 to 4095) of std_logic_vector(23 downto 0);
 	type spans_t is array (0 to 31) of std_logic_vector(SPAN_BITS - 1 downto 0);
 	type zcols_t is array (0 to 6) of std_logic_vector(15 downto 0);
-	type snd_log_t is array (0 to 8191) of std_logic_vector(SND_BITS - 1 downto 0);
 
+	type snd_log_t is array (0 to 8191) of std_logic_vector(SND_BITS - 1 downto 0);
 	signal clk: std_logic := '0';
 	signal rst: std_logic := '1';
 	signal finished: boolean := false;
@@ -204,21 +160,21 @@ architecture arch of tb_game_core is
 	signal span_count: std_logic_vector(5 downto 0) := (others => '0');
 	signal zwall_addr: std_logic_vector(8 downto 0);
 	signal zwall_data: std_logic_vector(15 downto 0) := (others => '1');
-	signal cam_x, cam_y, player_x, player_y: std_logic_vector(POS_BITS - 1 downto 0);
+	signal cam_x, cam_y: std_logic_vector(POS_BITS - 1 downto 0);
 	signal angle: std_logic_vector(ANGLE_BITS - 1 downto 0);
 	signal eye: std_logic_vector(EYE_BITS - 1 downto 0);
 	signal doors: std_logic_vector(DOORS_BITS - 1 downto 0);
 	signal hud: std_logic_vector(HUD_BITS - 1 downto 0);
-	signal keypos: std_logic_vector(KEYPOS_BITS - 1 downto 0);
 	signal music: std_logic_vector(1 downto 0);
+	signal snd_valid: std_logic;
+	signal snd_data: std_logic_vector(SND_BITS - 1 downto 0);
+	signal snd_log: snd_log_t := (others => (others => '0'));
+	signal snd_total: natural := 0;
 	signal tint: std_logic_vector(1 downto 0);
-	signal fx: std_logic_vector(FX_BITS - 1 downto 0);
 	signal spr_addr: std_logic_vector(4 downto 0) := (others => '0');
 	signal spr_data: std_logic_vector(SPR_BITS - 1 downto 0);
 	signal spr_count: std_logic_vector(5 downto 0);
 	signal render_start, busy: std_logic;
-	signal snd_valid: std_logic;
-	signal snd_data: std_logic_vector(SND_BITS - 1 downto 0);
 	signal level_loaded: std_logic;
 	signal state_addr: std_logic_vector(6 downto 0) := (others => '0');
 	signal state_data: std_logic_vector(63 downto 0);
@@ -229,8 +185,6 @@ architecture arch of tb_game_core is
 	signal ld_data: std_logic_vector(23 downto 0) := (others => '0');
 	signal spans: spans_t := (others => (others => '0'));
 	signal zcols: zcols_t := (others => (others => '1'));
-	signal snd_log: snd_log_t := (others => (others => '0'));
-	signal snd_total: natural := 0;
 	signal loads: natural := 0;
 
 	-- Next decimal number of a trace line as 64 bits (the actor words do
@@ -293,13 +247,9 @@ begin
 			angle_o => angle,
 			eye_o => eye,
 			doors_o => doors,
-			player_x_o => player_x,
-			player_y_o => player_y,
 			hud_o => hud,
-			keypos_o => keypos,
 			music_o => music,
 			tint_o => tint,
-			fx_o => fx,
 			spr_addr_i => spr_addr,
 			spr_data_o => spr_data,
 			spr_count_o => spr_count,
@@ -394,9 +344,9 @@ begin
 		variable rec: std_logic_vector(63 downto 0);
 	begin
 		wait until rising_edge(clk) and (load_req = '1');
-		n := level_file(to_integer(unsigned(load_level)));
-		file_open(status, f, LEVEL_PREFIX & integer'image(n) & ".bin", read_mode);
-		assert (status = open_ok) report "cannot open " & LEVEL_PREFIX & integer'image(n) & ".bin" severity failure;
+		n := to_integer(unsigned(load_level));
+		file_open(status, f, level_file(n), read_mode);
+		assert (status = open_ok) report "cannot open " & level_file(n) severity failure;
 		-- 4096 tiles of 3 bytes, least significant byte first
 		for t in 0 to 4095 loop
 			read(f, c);
@@ -468,26 +418,22 @@ begin
 	------------------------------------------------------------------
 	process
 		file trace: text open read_mode is TRACE_FILE;
-		variable l, ls, lr, lp, ln, lh, lx, li: line;
+		variable l, ls, lr, lp, ln, lh, li: line;
 		variable ok, tag_ok, frame_ok: boolean;
 		variable fnum, n, v1, v2, v3, v4, v5, v6, v7, base, nsp: integer;
 		variable snap: std_logic_vector(SNAP_BITS - 1 downto 0);
 		variable want, got: unsigned(63 downto 0);
-		variable words: unsigned(91 * 64 - 1 downto 0);
+		variable words: unsigned(STATE_WORDS * 64 - 1 downto 0);
 		variable want_crc: std_logic_vector(31 downto 0);
 		variable snd_before, loads_before, total_play, n_play: natural := 0;
 		variable cycles, worst, worst_frame, total, worst_play, frames_done, bad: natural := 0;
 		variable e: std_logic_vector(SND_BITS - 1 downto 0);
 		variable hud_want: integer;
-		type hud_field_t is array (0 to 19) of natural;
-		constant HUD_LO: hud_field_t := (HUD_FLOW_LO, HUD_LEVEL_LO, HUD_HEALTH_LO, HUD_ARMOR_LO,
-			HUD_AMMO_LO, HUD_WEAPON_LO, HUD_KEYS_LO, HUD_WFRAME_LO, HUD_BOB_LO, HUD_MSG_LO,
-			HUD_KILLS_LO, HUD_TKILLS_LO, HUD_ITEMS_LO, HUD_TITEMS_LO, HUD_SECRETS_LO,
-			HUD_TSECRETS_LO, HUD_TMIN_LO, HUD_TSEC_LO, HUD_AUTOMAP, HUD_DEBUG);
-		constant HUD_HI: hud_field_t := (HUD_FLOW_HI, HUD_LEVEL_HI, HUD_HEALTH_HI, HUD_ARMOR_HI,
-			HUD_AMMO_HI, HUD_WEAPON_HI, HUD_KEYS_HI, HUD_WFRAME_HI, HUD_BOB_HI, HUD_MSG_HI,
-			HUD_KILLS_HI, HUD_TKILLS_HI, HUD_ITEMS_HI, HUD_TITEMS_HI, HUD_SECRETS_HI,
-			HUD_TSECRETS_HI, HUD_TMIN_HI, HUD_TSEC_HI, HUD_AUTOMAP, HUD_DEBUG);
+		type hud_field_t is array (0 to 7) of natural;
+		constant HUD_LO: hud_field_t := (HUD_FLOW_LO, HUD_HEALTH_LO, HUD_ARMOR_LO, HUD_AMMO_LO,
+			HUD_WEAPON_LO, HUD_WFRAME_LO, HUD_BOB_LO, HUD_DEBUG);
+		constant HUD_HI: hud_field_t := (HUD_FLOW_HI, HUD_HEALTH_HI, HUD_ARMOR_HI, HUD_AMMO_HI,
+			HUD_WEAPON_HI, HUD_WFRAME_HI, HUD_BOB_HI, HUD_DEBUG);
 		variable flow, lvl: integer;
 		variable checks, errors: natural := 0;
 	begin
@@ -507,9 +453,10 @@ begin
 			readline(trace, lp);
 			readline(trace, ln);
 			readline(trace, lh);
-			readline(trace, lx);
 			readline(trace, li);
-			frame_ok := true;
+			-- Every line's tag letter must match (else the trace and the testbench are
+			-- out of step and the frame fails)
+			frame_ok := tag_ok;
 			-- One frame: frame start, snapshot 2 clocks later
 			snd_before := snd_total;
 			loads_before := loads;
@@ -539,8 +486,9 @@ begin
 				wait until rising_edge(clk);
 			end loop;
 
-			-- S: the 91 state words
+			-- S: the state words
 			read_tag(ls, 'S', tag_ok);
+			frame_ok := frame_ok and tag_ok;
 			for k in 0 to STATE_WORDS - 1 loop
 				read_u64(ls, want);
 				state_addr <= std_logic_vector(to_unsigned(k, 7));
@@ -572,6 +520,7 @@ begin
 
 			-- R: checksum
 			read_tag(lr, 'R', tag_ok);
+			frame_ok := frame_ok and tag_ok;
 			hread(lr, want_crc);
 			if (crc /= want_crc) then
 				tb_print("frame " & integer'image(fnum) & " crc: got " & to_hex(crc) & " want " & to_hex(want_crc));
@@ -580,6 +529,7 @@ begin
 
 			-- P: sprite table
 			read_tag(lp, 'P', tag_ok);
+			frame_ok := frame_ok and tag_ok;
 			read(lp, n);
 			if (to_integer(unsigned(spr_count)) /= n) then
 				tb_print("frame " & integer'image(fnum) & " sprites: got " &
@@ -616,6 +566,7 @@ begin
 
 			-- N: sound commands (id, volume, pan, priority) in order
 			read_tag(ln, 'N', tag_ok);
+			frame_ok := frame_ok and tag_ok;
 			read(ln, n);
 			if (snd_total - snd_before /= n) then
 				tb_print("frame " & integer'image(fnum) & " sounds: got " &
@@ -644,7 +595,8 @@ begin
 
 			-- H: HUD fields in golden2.HUD_KEYS order
 			read_tag(lh, 'H', tag_ok);
-			for k in 0 to 19 loop
+			frame_ok := frame_ok and tag_ok;
+			for k in 0 to 7 loop
 				read(lh, hud_want);
 				if (field(hud, HUD_HI(k), HUD_LO(k)) /= hud_want) then
 					tb_print("frame " & integer'image(fnum) & " hud field " & integer'image(k) & ": got " &
@@ -661,39 +613,16 @@ begin
 				frame_ok := false;
 			end if;
 
-			-- X: effects register, light offsets of light types 0..3 (5-bit signed) and the
-			-- animation frame
-			read_tag(lx, 'X', tag_ok);
-			frame_ok := frame_ok and tag_ok;
-			for k in 0 to 3 loop
-				read(lx, hud_want);
-				if (to_integer(signed(fx(FX_LMOD_W * k + FX_LMOD_W - 1 downto FX_LMOD_W * k))) /= hud_want) then
-					tb_print("frame " & integer'image(fnum) & " light offset " & integer'image(k) & ": got " &
-						integer'image(to_integer(signed(fx(FX_LMOD_W * k + FX_LMOD_W - 1 downto FX_LMOD_W * k)))) &
-						" want " & integer'image(hud_want));
-					frame_ok := false;
-				end if;
-			end loop;
-			read(lx, hud_want);
-			if (to_integer(unsigned(fx(FX_ANIM_HI downto FX_ANIM_LO))) /= hud_want) then
-				tb_print("frame " & integer'image(fnum) & " anim: got " &
-					integer'image(to_integer(unsigned(fx(FX_ANIM_HI downto FX_ANIM_LO)))) & " want " &
-					integer'image(hud_want));
-				frame_ok := false;
-			end if;
-
 			-- Renderer registers against the state words (tools/model/game.py state_words):
 			-- word 5 packs eye (bits 6..0) and floor height z (bits 15..8); the renderer's eye
 			-- is their sum
-			ok := (unsigned(player_x) = words(64 * 2 + POS_BITS - 1 downto 64 * 2)) and
-				(unsigned(player_y) = words(64 * 3 + POS_BITS - 1 downto 64 * 3)) and
-				(unsigned(angle) = words(64 * 4 + ANGLE_BITS - 1 downto 64 * 4)) and
+			ok := (unsigned(angle) = words(64 * 4 + ANGLE_BITS - 1 downto 64 * 4)) and
 				(unsigned(eye) = minimum(127, to_integer(words(64 * 5 + 15 downto 64 * 5 + 8)) +
 				to_integer(words(64 * 5 + 6 downto 64 * 5))));
 			for d in 0 to 7 loop
-				-- Door d: words x, y, open, state, timer after the 19 scalars; state 0 must
-				-- give an all-zero door entry
-				base := 64 * (19 + 5 * d);
+				-- Door d: words x, y, open, state after the 16 scalars; state 0 must give
+				-- an all-zero door entry
+				base := 64 * (16 + 4 * d);
 				if (words(base + 64 * 3 + 63 downto base + 64 * 3) = 0) then
 					if (unsigned(doors(DOOR_BITS * d + DOOR_BITS - 1 downto DOOR_BITS * d)) /= 0) then
 						ok := false;
@@ -717,6 +646,7 @@ begin
 
 			-- I: this frame's render output = next frame's hitscan input
 			read_tag(li, 'I', tag_ok);
+			frame_ok := frame_ok and tag_ok;
 			read(li, nsp);
 			for k in 0 to nsp - 1 loop
 				read(li, v1);

@@ -1,22 +1,23 @@
-"""Bit-accurate model of the game: the specification of the game sequencer and actor
-engine RTL. Integer arithmetic only; ">>" is an arithmetic (floor) shift.
+"""Bit-accurate model of the game: the specification of the game core RTL. Integer
+arithmetic only; ">>" is an arithmetic (floor) shift.
 
 Game.step(snapshot, spans, zwall) is one frame. spans (actor index, x0, x1, z of drawn target
 sprites) and zwall (320 wall z values) come from the PREVIOUS frame's render, so hitscan aims
 at what the player saw.
 
-Flow: TITLE -> BRIEFING -> PLAYING (<-> PAUSED) -> SCORE -> BRIEFING (next level) ...
--> ENDING -> TITLE; PLAYING -> DEAD -> PLAYING (level restarted). Use or fire moves on.
+Flow: TITLE -> PLAYING (<-> PAUSED) -> SCORE (the ending) -> TITLE; PLAYING -> DEAD ->
+PLAYING (level restarted). Use or fire moves on. There is one level; BRIEFING and ENDING
+keep their flow codes but are not used.
 
 One PLAYING frame, in this order (the RTL matches it, every random() call included):
-  1. level clock; player turn; duck and peek easing (2 units per frame)
+  1. player turn; duck and peek easing (2 units per frame)
   2. move x then y: walls, closed doors and solid actors block; walls push the player back flush
   3. peek camera: the sideways offset shrinks by 2 until the camera box is free
-  4. pickups (actor index order), then secret and toxic floor under the player
+  4. pickups (actor index order)
   5. use: door / locked door / exit switch 0.75 tile ahead
   6. weapon: select, cooldown, fire (hitscan against the last frame's spans)
   7. actors 0..31 in index order (actions, timers, fireballs); spawned actors take free slots
-  8. doors; flash and message timers; death check
+  8. doors; flash timers; death, then level-end check
 random(): a 16-bit LFSR (x^16 + x^15 + x^13 + x^4 + 1) advanced once per call, returning the
 low 8 bits; seeded with 0xACE1 xor (level << 8) at each level load.
 """
@@ -26,14 +27,15 @@ import zlib
 import actors as A
 import level as level_mod
 from render import SIN, COS, EYE_MAX, floor_height, ceil_height, is_ramp, ramp_dir, RAMP_STEP
-from render import light_mods, clamp_light
 
 R = 16384             # player box half size, 0.25 tile in Q.16
 CAM_HALF = 8192       # peek camera box half size, 1/8 tile
-ITEM_HALF = 8192      # pickup box half size of an item, 1/8 tile (Q.16)
+ITEM_HALF = 12288     # pickup box half size of an item, 3/16 tile (Q.16)
 WALK_SHIFT, RUN_SHIFT = 4, 3
-DOOR_STEP, DOOR_OPEN, DOOR_STAY, DOOR_RETRY, DOORS = 2, 64, 180, 30, 8
-IDLE, OPENING, OPEN, CLOSING = 0, 1, 2, 3
+# A used door opens DOOR_STEP units a frame in one of DOORS slots; fully open, it turns into
+# floor and frees its slot, so doors stay open
+DOOR_STEP, DOOR_OPEN, DOORS = 2, 64, 8
+IDLE, OPENING = 0, 1
 TITLE, BRIEFING, PLAYING, PAUSED, DEAD, SCORE, ENDING = range(7)
 EYE_STAND, EYE_DUCK, EYE_DEAD = 32, 16, 8
 PEEK = 16
@@ -49,16 +51,10 @@ DAMAGE_RANGES = (2 << 10, 5 << 10, 10 << 10)
 SHOT_DAMAGE = {1: (20, 15, 10, 5),       # pistol
                2: (20, 10, 5, 2),        # shotgun, per pellet
                3: (15, 15, 12, 10)}      # rifle
-MAX_HEALTH, MAX_ARMOR, MAX_BULLETS, MAX_SHELLS = 100, 200, 200, 50
-MSG_TIME = 120
+MAX_HEALTH, MAX_BULLETS, MAX_SHELLS = 100, 200, 50   # armor: a pickup raises it to 100
 BOB = [0, 1, 2, 3, 4, 3, 2, 1]
 MAX_SOUNDS = 4
 SOUND_PRIORITY = [5, 6, 3, 3, 4, 7, 6, 9, 5, 5, 5, 6, 5, 4, 6, 7, 3, 8]
-
-# Messages (string ids in overlay.py)
-M_NONE, M_MEDIKIT, M_ARMOR, M_BULLETS, M_SHELLS, M_SHOTGUN, M_KEY1, M_KEY2, M_NEED1, \
-    M_NEED2, M_SECRET, M_RIFLE = range(12)
-ITEM_MSG = [M_MEDIKIT, M_ARMOR, M_BULLETS, M_SHELLS, M_SHOTGUN, M_KEY1, M_KEY2, M_RIFLE]
 
 
 def sext(v, bits):
@@ -85,11 +81,11 @@ class Snapshot:
     """The 40-bit per-frame input snapshot (bit positions SNAP_* in game_pkg)."""
 
     def __init__(self, turn=0, move=0, strafe=0, run=False, fire=False, use=False, duck=False,
-                 peek_l=False, peek_r=False, wsel=0, wcycle=False, automap=False, menu=False,
+                 peek_l=False, peek_r=False, wsel=0, wcycle=False, menu=False,
                  debug=False, wprev=False):
         self.turn, self.move, self.strafe, self.run, self.fire, self.use = turn, move, strafe, run, fire, use
         self.duck, self.peek_l, self.peek_r, self.wsel, self.wcycle = duck, peek_l, peek_r, wsel, wcycle
-        self.automap, self.menu, self.debug, self.wprev = automap, menu, debug, wprev
+        self.menu, self.debug, self.wprev = menu, debug, wprev
 
     def pack(self):
         w = self.turn & 0xFFF
@@ -99,7 +95,7 @@ class Snapshot:
         for i, b in enumerate(bits):
             w |= int(b) << (16 + i)
         w |= (self.wsel & 3) << 22
-        w |= int(self.wcycle) << 24 | int(self.automap) << 25 | int(self.menu) << 26 | int(self.debug) << 27
+        w |= int(self.wcycle) << 24 | int(self.menu) << 26 | int(self.debug) << 27     # 25 spare
         w |= int(self.wprev) << 28
         return w
 
@@ -107,13 +103,13 @@ class Snapshot:
     def unpack(w):
         return Snapshot(sext(w, 12), sext(w >> 12, 2), sext(w >> 14, 2), bool(w >> 16 & 1),
                         bool(w >> 17 & 1), bool(w >> 18 & 1), bool(w >> 19 & 1), bool(w >> 20 & 1),
-                        bool(w >> 21 & 1), (w >> 22) & 3, bool(w >> 24 & 1), bool(w >> 25 & 1),
+                        bool(w >> 21 & 1), (w >> 22) & 3, bool(w >> 24 & 1),
                         bool(w >> 26 & 1), bool(w >> 27 & 1), bool(w >> 28 & 1))
 
 
 class Door:
     def __init__(self):
-        self.x = self.y = self.open = self.timer = 0
+        self.x = self.y = self.open = 0
         self.state = IDLE
 
 
@@ -123,12 +119,11 @@ class Actor:
         self.x, self.y, self.state, self.timer = f["x"], f["y"], f["state"], f["timer"]
         self.health, self.type = f["health"], f["type"]
         self.active = bool(f["flags"] & 1)
-        self.ambush = bool(f["flags"] & 8)          # deaf to sound alerts
         self.solid = bool(f["flags"] & 2)
         self.awake = bool(f["flags"] & 4)
 
     def pack(self):
-        flags = int(self.active) | int(self.solid) << 1 | int(self.awake) << 2 | int(self.ambush) << 3
+        flags = int(self.active) | int(self.solid) << 1 | int(self.awake) << 2
         return A.pack_actor(self.x, self.y, self.state, self.timer, self.health, self.type, flags)
 
 
@@ -157,7 +152,6 @@ class Game:
         self.tiles = list(self.levels[0].tile_words())
         self.actors = [Actor() for _ in range(32)]
         self.doors = [Door() for _ in range(DOORS)]
-        self.seen = set()
         self.reset_level_state(1)
         self.sounds = []
 
@@ -174,22 +168,14 @@ class Game:
         self.z = self.box_floor(self.px, self.py, R)
         self.vz = 0
         self.cam_x, self.cam_y = self.px, self.py
-        self.keys = 0
+        self.key = False            # the Boss's key (opens the locked door)
         self.drops = 0              # weapons a Grunt has dropped this level: 1 rifle, 2 shotgun
         self.cooldown = self.flash = 0
         self.damage_flash = self.pickup_flash = 0
-        self.msg, self.msg_timer = M_NONE, 0
         self.phase = 0
-        self.kills = self.items = self.secrets = 0
-        self.total_kills = sum(1 for a in self.actors if a.active and a.type in A.MONSTERS)
-        self.total_items = sum(1 for a in self.actors if a.active and a.type == A.ITEM)
-        self.total_secrets = sum(1 for t in self.tiles if (t >> 14) & 7 == level_mod.SP_SECRET)
-        self.t_frames = self.t_sec = self.t_min = 0
         self.lfsr = 0xACE1 ^ (n << 8)
         self.level_done = False
         self.dead_timer = 0
-        self.automap = False
-        self.seen = set()
 
     def load_level(self, n, restart=False):
         self.level = n
@@ -215,13 +201,9 @@ class Game:
         return None
 
     def solid(self, cx, cy):
-        t = self.tile(cx, cy)
-        if (t & 15) == 0:
-            return False
-        if 1 <= (t >> 14) & 7 <= 3:
-            d = self.door_at(cx & 63, cy & 63)
-            return not (d is not None and d.open == DOOR_OPEN)
-        return True
+        """A wall, or a door that is not yet fully open (a fully open door turns into floor
+        the frame it gets there, so an opening door still blocks)."""
+        return (self.tile(cx, cy) & 15) != 0
 
     def floor_at(self, x, y):
         """Floor height under the point (x, y) in Q.16 tiles; a ramp rises smoothly
@@ -294,9 +276,6 @@ class Game:
         elif not self.actor_blocks(self.px, ny):
             self.py = ny
 
-    def in_cell(self, x, y, half, cx, cy):
-        return self.box_hits(x, y, half, lambda a, b: a == cx and b == cy)
-
     def damage_player(self, dmg):
         p = self.player
         if p.health <= 0:
@@ -312,11 +291,11 @@ class Game:
         self.damage_flash = 8
         self.sound(A.S_PLAYER_DEATH if p.health == 0 else A.S_PLAYER_PAIN, None)
 
-    def message(self, m):
-        self.msg, self.msg_timer = m, MSG_TIME
-
     # ---------------------------------------------------------------- sound
     def sound(self, sid, actor):
+        """Up to MAX_SOUNDS sound commands per step. The player's own sounds play at full volume
+        in the middle; an actor's sound gets its volume from its distance and its pan from how
+        far it is to the side."""
         if len(self.sounds) >= MAX_SOUNDS:
             return
         if actor is None:
@@ -340,50 +319,27 @@ class Game:
         self.sounds.append((sid, vol, pan))
 
     # ---------------------------------------------------------------- doors
-    def door_blocked(self, d):
-        if self.in_cell(self.px, self.py, R, d.x, d.y):
-            return True
-        for a in self.actors:
-            if a.active and a.solid and self.in_cell(a.x << 6, a.y << 6, A.ACTOR_HALF << 6, d.x, d.y):
-                return True
-        return False
-
     def use_door(self, cx, cy):
-        d = self.door_at(cx, cy)
-        if d is None:
-            for e in self.doors:
-                if e.state == IDLE:
-                    e.x, e.y, e.open, e.timer, e.state = cx, cy, 0, 0, OPENING
-                    self.sound(A.S_DOOR_OPEN, None)
-                    return
+        """Use on a closed door takes a free slot and starts it opening; a door already
+        opening goes on as it is."""
+        if self.door_at(cx, cy) is not None:
             return
-        if d.state == OPEN:
-            if not self.door_blocked(d):
-                d.state = CLOSING
-                self.sound(A.S_DOOR_CLOSE, None)
-        elif d.state == CLOSING:
-            d.state = OPENING
+        for e in self.doors:
+            if e.state == IDLE:
+                e.x, e.y, e.open, e.state = cx, cy, 0, OPENING
+                self.sound(A.S_DOOR_OPEN, None)
+                return
 
     def update_doors(self):
         for d in self.doors:
             if d.state == OPENING:
                 d.open += DOOR_STEP
                 if d.open >= DOOR_OPEN:
-                    d.open, d.state, d.timer = DOOR_OPEN, OPEN, DOOR_STAY
-            elif d.state == OPEN:
-                d.timer -= 1
-                if d.timer == 0:
-                    if self.door_blocked(d):
-                        d.timer = DOOR_RETRY
-                    else:
-                        d.state = CLOSING
-            elif d.state == CLOSING:
-                if self.door_blocked(d):
-                    d.state = OPENING
-                else:
-                    d.open -= DOOR_STEP
-                    if d.open <= 0:
-                        d.open, d.state = 0, IDLE
+                    # Doors stay open, so the player can tell which rooms they went through:
+                    # the tile becomes plain floor (no wall, special or door bit) and the slot
+                    # is freed, so 8 slots serve every door of the level
+                    self.tiles[(d.y & 63) * 64 + (d.x & 63)] &= ~(15 | (7 << 14) | (1 << 23))
+                    d.open, d.state = 0, IDLE
 
     # ---------------------------------------------------------------- actors
     def dist(self, a):
@@ -436,7 +392,6 @@ class Game:
             if not b.active:
                 b.x, b.y, b.type, b.health = x, y, typ, health
                 b.active, b.solid, b.awake = bool(flags & 1), bool(flags & 2), bool(flags & 4)
-                b.ambush = False
                 b.state, b.timer = state, A.STATES.rows[state][1]
                 return j
         return None
@@ -462,14 +417,12 @@ class Game:
             self.sound(p.pain_sound, a)
         elif act == A.A_DIE:
             a.solid = False
-            self.kills += 1
             self.sound(p.death_sound, a)
             if a.type == A.GRUNT:
                 self.spawn(a.x, a.y, A.ITEM, A.STATES.key[(A.ITEM, "idle")], self.grunt_drop(), 1)
             if a.type == A.BOSS:
-                # The Boss carries the blue key: its death opens the way to the exit switch
-                self.keys |= 1
-                self.message(M_KEY1)
+                # The Boss carries the key: its death opens the way to the exit switch
+                self.key = True
         elif act == A.A_EXPLODE:
             self.sound(A.S_EXPLODE, a)
         elif act == A.A_REMOVE:
@@ -593,46 +546,18 @@ class Game:
                 p.bullets -= 1
                 self.cooldown, self.flash = COOLDOWN[1], 4
                 self.sound(A.S_PISTOL, None)
-                self.hitscan(160, spans, zwall, 1)
-                self.alert()
+                self.hitscan(160, spans, zwall, p.weapon)
             elif p.weapon == 2 and p.shells > 0:
                 p.shells -= 1
                 self.cooldown, self.flash = COOLDOWN[2], 4
                 self.sound(A.S_SHOTGUN, None)
                 for col in SHOTGUN_COLS:
                     self.hitscan(col, spans, zwall, 2)
-                self.alert()                # every shot wakes monsters, as in the RTL
             elif p.weapon == 3 and p.bullets > 0:
                 p.bullets -= 1
                 self.cooldown, self.flash = COOLDOWN[3], 4
                 self.sound(A.S_PISTOL, None)
-                self.hitscan(160, spans, zwall, 3)
-                self.alert()
-
-    def alert(self):
-        """Sound alert: the shot is heard in every cell connected to the player's through
-        open cells (4 neighbors; walls and closed doors stop it). Every sleeping, living,
-        non-ambush monster there wakes as if it saw the player, in slot order, after the
-        shot's hitscan."""
-        start = ((self.px >> 16) & 63, (self.py >> 16) & 63)
-        heard = {start}
-        queue = [start]
-        k = 0
-        while k < len(queue):
-            x, y = queue[k]
-            k += 1
-            for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-                nx, ny = nx & 63, ny & 63
-                if (nx, ny) not in heard and not self.solid(nx, ny):
-                    heard.add((nx, ny))
-                    queue.append((nx, ny))
-        for i, a in enumerate(self.actors):
-            if (a.active and a.solid and a.type in A.MONSTERS and not a.awake and not a.ambush
-                    and ((a.x >> 10) & 63, (a.y >> 10) & 63) in heard
-                    and A.STATES.rows[a.state][2] == A.A_LOOK):
-                a.awake = True
-                self.sound(A.TYPES[a.type].see_sound, a)
-                self.enter(i, A.STATES.key[(a.type, "chase_a")])
+                self.hitscan(160, spans, zwall, p.weapon)
 
     def weapon_frame(self):
         import art
@@ -672,28 +597,10 @@ class Game:
             p.weapons |= 4
             p.weapon = 3
             p.bullets = min(MAX_BULLETS, p.bullets + 20)
-        elif kind == A.I_KEY1:
-            self.keys |= 1
-        elif kind == A.I_KEY2:
-            self.keys |= 2
         if took:
             a.active = False
-            self.items += 1
             self.pickup_flash = 6
-            self.message(ITEM_MSG[kind])
             self.sound(A.S_WEAPON if kind in (A.I_SHOTGUN, A.I_RIFLE) else A.S_ITEM, None)
-
-    def specials(self):
-        cx, cy = self.px >> 16, self.py >> 16
-        t = self.tile(cx, cy)
-        sp = (t >> 14) & 7
-        self.on_toxic = sp == level_mod.SP_TOXIC
-        if sp == level_mod.SP_SECRET:
-            self.secrets += 1
-            self.tiles[(cy & 63) * 64 + (cx & 63)] = t & ~(7 << 14)
-            self.message(M_SECRET)
-        elif self.on_toxic and (self.t_frames & 31) == 0:
-            self.damage_player(5)
 
     def use(self):
         ux = self.px + ((COS[self.angle] * 3) >> 2)
@@ -703,12 +610,10 @@ class Game:
         sp = (t >> 14) & 7
         if sp == level_mod.SP_DOOR:
             self.use_door(cx, cy)
-        elif sp in (level_mod.SP_LOCKED1, level_mod.SP_LOCKED2):
-            need = 1 if sp == level_mod.SP_LOCKED1 else 2
-            if self.keys & need:
+        elif sp == level_mod.SP_LOCKED:
+            if self.key:
                 self.use_door(cx, cy)
             else:
-                self.message(M_NEED1 if need == 1 else M_NEED2)
                 self.sound(A.S_NOWAY, None)
         elif sp == level_mod.SP_EXIT:
             self.level_done = True
@@ -726,11 +631,7 @@ class Game:
         if self.flow == TITLE:
             if go:
                 self.player = Player()
-                self.level = 1
-                self.flow = BRIEFING
-        elif self.flow == BRIEFING:
-            if go:
-                self.load_level(self.level)
+                self.load_level(1)
                 self.flow = PLAYING
         elif self.flow == PAUSED:
             if s.menu:
@@ -744,13 +645,6 @@ class Game:
                 self.flow = PLAYING
         elif self.flow == SCORE:
             if go:
-                if self.level < len(self.levels):
-                    self.level += 1
-                    self.flow = BRIEFING
-                else:
-                    self.flow = ENDING
-        elif self.flow == ENDING:
-            if go:
                 self.flow = TITLE
         elif self.flow == PLAYING:
             if s.menu:
@@ -760,21 +654,12 @@ class Game:
 
     def play(self, s, spans, zwall):
         p = self.player
-        # 1. Clock, turn, duck and peek
-        self.t_frames += 1
-        if self.t_frames == 60:
-            self.t_frames = 0
-            self.t_sec += 1
-            if self.t_sec == 60:
-                self.t_sec = 0
-                self.t_min = min(99, self.t_min + 1)
+        # 1. Turn, duck and peek
         self.angle = (self.angle + s.turn) & 1023
         target = EYE_DUCK if s.duck else EYE_STAND
         self.eye += 2 * sign(target - self.eye)
         peek = PEEK * ((1 if s.peek_r else 0) - (1 if s.peek_l else 0))
         self.off += 2 * sign(peek - self.off)
-        if s.automap:
-            self.automap = not self.automap
         # 2. Movement
         cs, sn = COS[self.angle], SIN[self.angle]
         vx = s.move * cs - s.strafe * sn
@@ -802,12 +687,11 @@ class Game:
             self.off -= 2 * sign(self.off)
         self.cam_x = self.px + ((-sn * self.off) >> 6)
         self.cam_y = self.py + ((cs * self.off) >> 6)
-        # 4. Pickups, specials
+        # 4. Pickups
         for i, a in enumerate(self.actors):
             if a.active and a.type == A.ITEM:
                 if abs((a.x << 6) - self.px) < R + ITEM_HALF and abs((a.y << 6) - self.py) < R + ITEM_HALF:
                     self.pickup(i)
-        self.specials()
         # 5. Use
         if s.use:
             self.use()
@@ -822,10 +706,6 @@ class Game:
             self.damage_flash -= 1
         if self.pickup_flash > 0:
             self.pickup_flash -= 1
-        if self.msg_timer > 0:
-            self.msg_timer -= 1
-            if self.msg_timer == 0:
-                self.msg = M_NONE
         if p.health <= 0:
             self.flow = DEAD
             self.dead_timer = 0
@@ -835,18 +715,6 @@ class Game:
     # ---------------------------------------------------------------- outputs
     def render_doors(self):
         return [(d.x, d.y, d.open) for d in self.doors if d.state != IDLE]
-
-    def fx_frame(self):
-        """Frame number of the level clock that drives the light types and animations."""
-        return (self.t_sec * 60 + self.t_frames) & 255
-
-    def lmod(self):
-        """Light offsets by light type for this frame (render.light_mods)."""
-        return light_mods(self.fx_frame(), self.flash > 0)
-
-    def anim(self):
-        """Animated texture frame 0..3 (changes every 8 frames)."""
-        return (self.fx_frame() >> 3) & 3
 
     def view_eye(self):
         """Renderer eye height: floor contact plus eye height, 7 bits."""
@@ -860,8 +728,7 @@ class Game:
             if not a.active:
                 continue
             frame = A.sprite_frame(a.type, a.state, a.health)
-            t = self.tile(a.x >> 10, a.y >> 10)
-            light = clamp_light(((t >> 8) & 15) + self.lmod()[(t >> 12) & 3])
+            light = (self.tile(a.x >> 10, a.y >> 10) >> 8) & 15
             bright = a.type == A.FIREBALL
             target = a.solid and a.type in A.MONSTERS
             out.append((i, a.x, a.y, frame, light, int(bright) | int(target) << 1,
@@ -869,26 +736,25 @@ class Game:
         return out
 
     def tint(self):
+        """Screen tint: 1 damage, 2 pickup, 0 none; none outside play (the death screen stays
+        plain red)."""
+        if self.flow != PLAYING:
+            return 0
         if self.damage_flash > 0:
             return 1
         if self.pickup_flash > 0:
             return 2
-        if self.flow == PLAYING and getattr(self, "on_toxic", False):
-            return 3
         return 0
 
     def hud(self):
         p = self.player
         return {
-            "flow": self.flow, "level": self.level, "health": p.health, "armor": p.armor,
+            "flow": self.flow, "health": p.health, "armor": p.armor,
             "ammo": p.shells if p.weapon == 2 else p.bullets, "weapon": p.weapon,
-            "keys": self.keys, "wframe": self.weapon_frame(),
+            "wframe": self.weapon_frame(),
             # The weapon keeps its bob while paused (it would jump up otherwise)
             "bob": BOB[(self.phase >> 2) & 7] if self.flow in (PLAYING, PAUSED) else 0,
-            "msg": self.msg, "kills": self.kills, "total_kills": self.total_kills,
-            "items": self.items, "total_items": self.total_items, "secrets": self.secrets,
-            "total_secrets": self.total_secrets, "t_min": self.t_min, "t_sec": self.t_sec,
-            "automap": self.automap, "debug": self.debug,
+            "debug": self.debug,
         }
 
     def state_crc(self):
@@ -898,16 +764,16 @@ class Game:
         return zlib.crc32(data) & 0xFFFFFFFF
 
     def state_words(self):
-        """The 91 words the game testbench compares each frame: 19 scalars, 8 doors x 5,
-        32 actor records. Word 5 = eye | z << 8 | vz << 16 (z and vz are 0 on flat levels,
-        so flat sessions keep their CRCs)."""
+        """The 80 words the game testbench compares each frame: 16 scalars, 8 doors x 4,
+        32 actor records. Word 5 = eye | z << 8 | vz << 16 (z and vz are 0 on flat levels).
+        Word 13 = key | drops << 1."""
         p = self.player
         w = [self.flow, self.level, self.px, self.py, self.angle,
              self.eye | (self.z << 8) | (self.vz << 16), self.off & 0xFF,
-             p.health, p.armor, p.bullets, p.shells, p.weapons, p.weapon, self.keys | self.drops << 2,
-             self.cooldown, self.kills, self.items, self.secrets, self.lfsr]
+             p.health, p.armor, p.bullets, p.shells, p.weapons, p.weapon,
+             int(self.key) | self.drops << 1, self.cooldown, self.lfsr]
         for d in self.doors:
-            w += [d.x, d.y, d.open, d.state, d.timer]
+            w += [d.x, d.y, d.open, d.state]
         for a in self.actors:
             w.append(a.pack())
         return w

@@ -13,16 +13,21 @@
 --                 flash_reader and the SPI flash model (build/gamedata.bin
 --                 at FLASH_DATA_BASE). The SRAM port grants after a random
 --                 0 to 7 clock delay. Checks:
---                 - art: each byte of build/art.bin written once at
---                   ART_BASE + i, nothing outside
---                 - levels 1 to 3: all 4096 map writes, all 32 actor slots
---                   (zeros past the count) and the start pose
---                 - missing directory id, bad magic or another data ID:
---                   error_o, no writes, no done_o
+--                 - art: each of the 174,080 bytes of build/art.bin
+--                   written once at ART_BASE + i, nothing outside, no
+--                   SRAM reads, one done_o
+--                 - level 1 (the game's only level, build/level1.bin):
+--                   all 4096 map writes, all 32 actor slots (zeros past
+--                   the count), the start pose and one done_o
+--                 - directory entry 0 (level 1) renamed to id 7, bad
+--                   magic or another data ID: error_o, no writes, no
+--                   done_o; then a good level 1 load
+--                 - no flash model errors
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
---                 IEEE.math_real, tb_pkg, asset_loader, flash_reader,
---                 spi_flash_model
+--                 IEEE.math_real, tb_pkg, hw_pkg, render_types_pkg,
+--                 asset_loader, flash_reader, spi_flash_model,
+--                 spi_flash_model_pkg
 --
 -- Revision:
 -- Revision 0.01 - File Created
@@ -30,6 +35,7 @@
 -- Revision 1.01 - Procedure-based checks instead of a protected type;
 --                 captured writes in signals instead of shared variables
 -- Revision 1.02 - Data ID mismatch test
+-- Revision 1.03 - One level: level 1 only, good load after the errors
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -129,7 +135,8 @@ architecture arch of tb_asset_loader is
 	end component;
 
 	constant PERIOD: time := 10 ns;
-	constant ART_BYTES: natural := 196_608;
+	constant ART_BYTES: natural := 174_080;
+	constant LEVEL_COUNT: natural := 1; -- Levels in the game data
 	type char_file_t is file of character;
 	type bytes_t is array (natural range <>) of integer;
 	type tiles_t is array (0 to 4095) of std_logic_vector(23 downto 0);
@@ -158,7 +165,7 @@ architecture arch of tb_asset_loader is
 	signal cs_n, sck, mosi, miso: std_logic;
 	signal flash_reads, flash_errors: natural;
 
-	-- Write monitors (cleared before each job; art_got is -1 until written)
+	-- Write monitors (cleared before each job, except art_got: -1 until written)
 	signal clear_monitor: boolean := false;
 	signal map_writes, act_writes, sram_writes, dones: natural := 0;
 	signal got_tiles: tiles_t;
@@ -386,7 +393,7 @@ begin
 			flash_mem.write(FLASH_DATA_BASE + n, img(n));
 			n := n + 1;
 		end loop;
-		check(n > 1_000_000, "game data image read: " & integer'image(n) & " bytes", checks, errors);
+		check(n > ART_BYTES, "game data image read: " & integer'image(n) & " bytes", checks, errors);
 		art := read_file(ART_FILE, ART_BYTES);
 		wait until (rst = '0');
 		wait until rising_edge(clk);
@@ -405,8 +412,8 @@ begin
 		end loop;
 		check(bad = 0, "art bytes wrong: " & integer'image(bad), checks, errors);
 
-		-- Levels 1, 2, 3
-		for lvl in 1 to 3 loop
+		-- The game's levels (one: tools/model/level.py LEVELS)
+		for lvl in 1 to LEVEL_COUNT loop
 			lv := read_file(LEVEL_PREFIX & integer'image(lvl) & ".bin", lv'length);
 			run_job(false, lvl);
 			check(error = '0', "level " & integer'image(lvl) & ": no error", checks, errors);
@@ -448,13 +455,14 @@ begin
 				integer'image(bad) & " (" & integer'image(count) & " actors)", checks, errors);
 		end loop;
 
-		-- Level 3's directory entry renamed to id 7: not found
-		-- Directory from byte 12, entries of 12 bytes (id, offset, length); low byte of id
-		a := FLASH_DATA_BASE + 12 + 12 * 3;
+		-- The level's directory entry renamed to id 7: not found
+		-- Directory from byte 12, entries of 12 bytes (id, offset, length); the level is
+		-- entry 0 (tools/flash_image/make_gamedata.py); low byte of its id
+		a := FLASH_DATA_BASE + 12 + 12 * 0;
 		save := flash_mem.read(a);
-		check(save = 3, "directory entry 3 is level 3", checks, errors);
+		check(save = 1, "directory entry 0 is level 1", checks, errors);
 		flash_mem.write(a, 7);
-		run_job(false, 3);
+		run_job(false, 1);
 		check(error = '1', "missing item: error", checks, errors);
 		check((map_writes = 0) and (act_writes = 0) and (dones = 0), "missing item: no writes, no done",
 			checks, errors);
@@ -476,8 +484,8 @@ begin
 		flash_mem.write(FLASH_DATA_BASE + 8, save);
 
 		-- And a good load afterwards
-		run_job(false, 2);
-		check((error = '0') and (dones = 1) and (map_writes = 4096), "level 2 after errors",
+		run_job(false, 1);
+		check((error = '0') and (dones = 1) and (map_writes = 4096), "level 1 after errors",
 			checks, errors);
 
 		check(flash_errors = 0, "flash model errors " & integer'image(flash_errors), checks, errors);

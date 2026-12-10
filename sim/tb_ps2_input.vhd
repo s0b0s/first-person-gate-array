@@ -18,19 +18,25 @@
 --                   F2 answered FA each and ID 00, F4, FA)
 --                 - make/break, E0 keys, fake shift E0 12, E1 Pause, Right
 --                   Shift, a counted keyboard parity error
---                 - snapshot fields (move, strafe, run, fire, duck, peek, turn)
---                   and edge bits (use, weapon_sel, weapon_cycle, automap,
---                   menu, debug) set only on the first frame of a press
---                 - mouse: negative dx, two packets in one frame, overflow
---                   dropped, slipped framing byte, resync after a gap, buttons,
---                   running totals
+--                 - snapshot valid two clocks after frame_start, not one
+--                 - snapshot fields (move, strafe, run, fire from K, duck,
+--                   peek, turn of +6 from the arrows), opposite keys
+--                   cancel, spare bits zero; edge bits (use, weapon_sel,
+--                   menu, debug) set only on the first frame of a press;
+--                   Tab is not decoded and sets no bit
+--                 - mouse: negative dx, two packets in one frame, turn =
+--                   (dx + leftover) >> 1 with the dropped remainder carried
+--                   to the next frame, overflow dropped, slipped framing
+--                   byte, resync after a gap, running totals; left button
+--                   fires, right button gives one weapon_cycle edge
 --                 - AA 00 from a replugged mouse restarts the start-up; the
 --                   new mouse has a wheel (ID 03): 4-byte packets, wheel
 --                   toward the user = weapon_cycle, away = weapon_prev
+--                 - byte histories; enable low clears the keys, stops the
+--                   mouse and releases the lines; no unexpected errors
 --                 - a mouse that sends AA 00 by itself during the start-up
 --                   delay is configured at once (no FF), before the delay
 --                   ends
---                 - byte histories; enable low clears the keys
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std, tb_pkg,
 --                 game_pkg, ps2_device_model, ps2_input
@@ -40,6 +46,7 @@
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type
 -- Revision 1.02 - Mouse early start and scroll wheel
+-- Revision 1.03 - K fires, no automap or Tab key, mouse turn remainder
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -121,7 +128,7 @@ architecture arch of tb_ps2_input is
 	constant DELAYING: natural := 1; -- ps2_mouse state code: start-up delay
 	type bytes_t is array (natural range <>) of std_logic_vector(7 downto 0);
 	constant PAUSE_SEQ: bytes_t := (x"E1", x"14", x"77", x"E1", x"F0", x"14", x"F0", x"77");
-	constant HELD_KEYS: bytes_t := (x"23", x"21", x"15", x"24", x"14", x"1C");
+	constant HELD_KEYS: bytes_t := (x"23", x"21", x"15", x"24", x"42", x"1C");
 	constant EDGE_KEYS: bytes_t := (x"29", x"1E", x"26", x"0D", x"76", x"05");
 
 	signal clk: std_logic := '0';
@@ -378,16 +385,16 @@ begin
 		kb_tx(x"21"); -- C
 		kb_tx(x"15"); -- Q
 		kb_tx(x"24"); -- E
-		kb_tx(x"14"); -- Left Ctrl
+		kb_tx(x"42"); -- K
 		kb_tx(x"E0");
 		kb_tx(x"74"); -- Right arrow
 		frame(s);
 		check(strafe_of(s) = 1, "D strafes right", checks, errors);
 		check((s(SNAP_DUCK) = '1') and (s(SNAP_PEEK_L) = '1') and (s(SNAP_PEEK_R) = '1'),
 			"duck and peek bits", checks, errors);
-		check(s(SNAP_FIRE) = '1', "Ctrl fires", checks, errors);
+		check(s(SNAP_FIRE) = '1', "K fires", checks, errors);
 		check(turn_of(s) = 6, "Right arrow turns +6, got " & integer'image(turn_of(s)), checks, errors);
-		check(s(39 downto 28) = x"000", "spare bits zero", checks, errors);
+		check(s(39 downto 29) = "00000000000", "spare bits zero", checks, errors);
 		kb_tx(x"1C"); -- A as well
 		kb_tx(x"E0");
 		kb_tx(x"6B"); -- Left arrow as well
@@ -409,16 +416,16 @@ begin
 		kb_tx(x"29"); -- Space
 		kb_tx(x"1E"); -- 2
 		kb_tx(x"26"); -- 3
-		kb_tx(x"0D"); -- Tab
+		kb_tx(x"0D"); -- Tab (not a game key)
 		kb_tx(x"76"); -- Esc
 		kb_tx(x"05"); -- F1
 		frame(s);
 		check(s(SNAP_USE) = '1', "use on press", checks, errors);
 		check(wsel_of(s) = 2, "weapon 2 wins over 3", checks, errors);
-		check((s(SNAP_AUTOMAP) = '1') and (s(SNAP_MENU) = '1') and (s(SNAP_DEBUG) = '1'),
-			"automap, menu, debug edges", checks, errors);
+		check((s(SNAP_MENU) = '1') and (s(SNAP_DEBUG) = '1'), "menu and debug edges", checks, errors);
+		check(s(25) = '0', "Tab (not decoded) sets no spare snapshot bit", checks, errors);
 		frame(s);
-		check((s(SNAP_USE) = '0') and (wsel_of(s) = 0) and (s(SNAP_AUTOMAP) = '0') and
+		check((s(SNAP_USE) = '0') and (wsel_of(s) = 0) and
 			(s(SNAP_MENU) = '0') and (s(SNAP_DEBUG) = '0'), "edges clear while held", checks, errors);
 		for i in EDGE_KEYS'range loop
 			kb_tx(x"F0");
@@ -455,6 +462,32 @@ begin
 		ms_tx(x"00");
 		frame(s);
 		check(turn_of(s) = 25, "two packets summed, got " & integer'image(turn_of(s)), checks, errors);
+
+		-- Slow motion (turn = counts / 2 here): the count the shift drops is kept for the
+		-- next frame, so +1 twice turns +1 and -1 twice turns -1 (a plain shift would give
+		-- 0 for the right and -2 for the left)
+		ms_tx(x"08");
+		ms_tx(x"01"); -- +1
+		ms_tx(x"00");
+		frame(s);
+		check(turn_of(s) = 0, "+1 alone turns 0 (1 left over), got " & integer'image(turn_of(s)), checks, errors);
+		ms_tx(x"08");
+		ms_tx(x"01"); -- +1
+		ms_tx(x"00");
+		frame(s);
+		check(turn_of(s) = 1, "+1 with the leftover turns +1, got " & integer'image(turn_of(s)), checks, errors);
+		ms_tx(x"18");
+		ms_tx(x"FF"); -- -1
+		ms_tx(x"00");
+		frame(s);
+		check(turn_of(s) = -1, "-1 turns -1 (1 left over), got " & integer'image(turn_of(s)), checks, errors);
+		ms_tx(x"18");
+		ms_tx(x"FF"); -- -1
+		ms_tx(x"00");
+		frame(s);
+		check(turn_of(s) = 0, "-1 with the leftover turns 0, got " & integer'image(turn_of(s)), checks, errors);
+		frame(s);
+		check(turn_of(s) = 0, "no motion, nothing left over", checks, errors);
 
 		-- Overflow packet dropped
 		xt := to_integer(signed(x_total));

@@ -25,8 +25,9 @@
 --                 byte. Also: underflows_o stays 0, no flash model errors.
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
---                 IEEE.math_real, std.textio, tb_pkg, audio_mixer,
---                 flash_arbiter, flash_reader, spi_flash_model
+--                 IEEE.math_real, std.textio, tb_pkg, hw_pkg,
+--                 render_types_pkg, audio_mixer, flash_arbiter,
+--                 flash_reader, spi_flash_model, spi_flash_model_pkg
 --
 -- Revision:
 -- Revision 0.01 - File Created

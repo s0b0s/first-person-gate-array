@@ -18,31 +18,28 @@
 --                 Per pixel:
 --                   textured (walls, risers, upper walls): texel =
 --                     WALL[slot][tex_col][min(v >> 16, 63)], slot = (tex_id
---                     - 1) mod 8, slime (6) cycles slots 5, 8, 9, 10 with
---                     the animation frame, the exit switch (9) is slot 11;
+--                     - 1) mod 8 in wall_rom (textures 1..8); the exit
+--                     switch (texture 9) is slot 8, read from switch_rom;
 --                     v += tex_step per row; color =
---                     LIGHT[span light][texel] (light type already applied)
+--                     LIGHT[span light][texel]
 --                   floor/ceiling: rd = min(DD_MAX, (E * RINV(y)) >> 8),
 --                     E = eye distance from the span; w = pos + ((rd * ray)
 --                     >> 16) per axis (Q6.16 mod 2^22); tile =
 --                     map[wy(21:16)][wx(21:16)]; u = wx(15:10), v =
 --                     wy(15:10); flat = floor_tex, or ceil_tex (0 on a ramp
---                     tile); light = max(0, clamp(tile light + lmod(type),
---                     0, 15) - min(15, rd >> 18)), lmod from fx_i
---                   sky: ceiling pixel over an open tile with bit 23 set:
---                     SKY[u][v], u = ((angle + SKYX(col)) >> 1) mod 256,
---                     v = min(63, (y * 17) >> 5), unlit
+--                     tile, special 7); light = max(0, tile light -
+--                     min(15, rd >> 18))
 --                 Pipeline (fixed latency, never stalls; S0 = issue):
---                   S0  wall and RINV ROM addresses
---                   S1  texel, RINV(y), SKYX(col) and sky row arrive
+--                   S0  wall, switch and RINV ROM addresses
+--                   S1  texel and RINV(y) arrive
 --                   S2  E * RINV (7 x 27)
 --                   S3  rd = min(DD_MAX, product >> 8)
 --                   S4  DSP operand registers; distance light term
 --                   S5  rd * rx, rd * ry (25 x 18 signed)
 --                   S6  world point; map address out
---                   S7  tile word: flat ROM address; tile fields registered
---                   S8  flat texel; light offset, clamp, distance
---                   S9  light and sky ROM addresses
+--                   S7  tile word: flat ROM address; tile light registered
+--                   S8  flat texel; tile light minus distance term
+--                   S9  light ROM address (light clamped at 0)
 --                   S10 palette index into the output FIFO
 --                 Back-pressure: credits for the 15-word output FIFO (minus
 --                 one per issue, plus one per accepted pixel), so the
@@ -52,8 +49,8 @@
 --                 clock plus one per span; the SRAM limits it to one per 2.
 --
 -- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std, render_pkg,
---                 render_types_pkg, game_pkg, wall_rom, anim_rom, flat_rom,
---                 light_rom, sky_rom, sync_fifo
+--                 render_types_pkg, game_pkg, wall_rom, switch_rom,
+--                 flat_rom, light_rom, sync_fifo
 --
 -- Revision:
 -- Revision 0.01 - File Created
@@ -63,6 +60,8 @@
 --                 of the per-frame divider table)
 -- Revision 2.20 - Plain signals instead of records; one-process state machine
 -- Revision 2.30 - Exit switch texture (wall texture 9, ROM slot 11)
+-- Revision 2.40 - One level: no light effects, sky or animated textures;
+--                 switch ROM
 -- Additional Comments:
 --                 start_i is only taken while idle. Spans must have
 --                 y0 <= y1; the frame ends after 320 LAST spans.
@@ -81,8 +80,6 @@ entity column_rasterizer is
 		start_i: in std_logic; -- Pulse at frame start; inputs below stable until done_o
 		pos_x_i: in std_logic_vector(POS_BITS - 1 downto 0); -- Camera x, Q6.16
 		pos_y_i: in std_logic_vector(POS_BITS - 1 downto 0); -- Camera y, Q6.16
-		angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0); -- View angle (sky)
-		fx_i: in std_logic_vector(FX_BITS - 1 downto 0); -- Light type offsets, animation frame
 		buf_i: in std_logic; -- Framebuffer to draw
 		desc_valid_i: in std_logic; -- Span descriptor port
 		desc_ready_o: out std_logic;
@@ -105,17 +102,10 @@ architecture arch of column_rasterizer is
 			data_o: out std_logic_vector(7 downto 0)
 		);
 	end component;
-	component anim_rom is
+	component switch_rom is
 		port(
 			clk_i: in std_logic;
-			addr_i: in std_logic_vector(13 downto 0);
-			data_o: out std_logic_vector(7 downto 0)
-		);
-	end component;
-	component sky_rom is
-		port(
-			clk_i: in std_logic;
-			addr_i: in std_logic_vector(13 downto 0);
+			addr_i: in std_logic_vector(11 downto 0);
 			data_o: out std_logic_vector(7 downto 0)
 		);
 	end component;
@@ -164,8 +154,6 @@ architecture arch of column_rasterizer is
 	-- Frame inputs, latched at start_i
 	signal px: unsigned(POS_BITS - 1 downto 0) := (others => '0');
 	signal py: unsigned(POS_BITS - 1 downto 0) := (others => '0');
-	signal angle: unsigned(ANGLE_BITS - 1 downto 0) := (others => '0');
-	signal fx: std_logic_vector(FX_BITS - 1 downto 0) := (others => '0');
 	signal buf: std_logic := '0';
 	-- Current span
 	signal col: unsigned(8 downto 0) := (others => '0');
@@ -174,7 +162,9 @@ architecture arch of column_rasterizer is
 	signal ceil: std_logic := '0'; -- Ceiling span
 	signal last: std_logic := '0'; -- Last span of the column
 	signal e: unsigned(6 downto 0) := (others => '0'); -- Eye distance of a floor or ceiling span
-	signal slot: unsigned(3 downto 0) := (others => '0'); -- Wall ROM slot (render.wall_texture_index)
+	constant EXIT_TEX: natural := 9; -- Exit switch wall texture (level.SWITCH_TEX)
+	constant EXIT_SLOT: natural := 8; -- Its ROM slot (render.EXIT_SLOT)
+	signal slot: unsigned(3 downto 0) := (others => '0'); -- Texture ROM slot (render.wall_texture_index)
 	signal tcol: unsigned(5 downto 0) := (others => '0');
 	signal tex_v: unsigned(31 downto 0) := (others => '0'); -- Texture row accumulator, Q16.16
 	signal tex_step: unsigned(23 downto 0) := (others => '0');
@@ -189,21 +179,19 @@ architecture arch of column_rasterizer is
 
 	-- Fields of the waiting descriptor
 	signal desc_tex: unsigned(3 downto 0); -- Texture id
-	signal desc_tex_m1: unsigned(3 downto 0); -- id - 1
-	signal desc_y0: unsigned(7 downto 0);
-	signal anim_slot: unsigned(3 downto 0); -- Slime slot of this animation frame
+	signal desc_tex_m1: unsigned(3 downto 0); -- Texture id - 1
 	signal desc_slot: unsigned(3 downto 0);
+	signal desc_y0: unsigned(7 downto 0);
 
 	-- Issue (S0)
 	signal issue: std_logic;
 	signal pop: std_logic;
 	signal trow: unsigned(5 downto 0);
-	-- Slots 0..7 in wall_rom, 8..11 in anim_rom (one 12-slot ROM took 16 BRAM36);
-	-- anim1 picks the ROM at S1
+	-- Slots 0..7 in wall_rom, slot 8 (the exit switch) in switch_rom; sw1 picks the ROM at S1
 	signal wall_addr: std_logic_vector(14 downto 0);
-	signal anim_addr: std_logic_vector(13 downto 0);
-	signal wall_q, anim_q: std_logic_vector(7 downto 0);
-	signal anim1: std_logic := '0';
+	signal switch_addr: std_logic_vector(11 downto 0);
+	signal wall_q, switch_q: std_logic_vector(7 downto 0);
+	signal sw1: std_logic := '0';
 	signal rinv_q: unsigned(26 downto 0) := (others => '0'); -- RINV(y), S1
 
 	-- Pipeline registers (no reset on the datapath, only on the valid bits)
@@ -211,22 +199,10 @@ architecture arch of column_rasterizer is
 	signal wall1, wall2, wall3, wall4, wall5, wall6, wall7, wall8, wall9: std_logic;
 	signal ceil1, ceil2, ceil3, ceil4, ceil5, ceil6, ceil7: std_logic;
 	signal addr1, addr2, addr3, addr4, addr5, addr6, addr7, addr8, addr9, addr10: unsigned(16 downto 0);
-	-- Sky: SKYX(col) and the sky row at S1, then the ROM address carried to S9
-	signal y17: unsigned(12 downto 0); -- y * 17 (S0)
-	signal skyx1: signed(10 downto 0);
-	signal skyv1: unsigned(5 downto 0);
-	signal sky_u1: signed(11 downto 0); -- angle + SKYX (S1)
-	signal skya2, skya3, skya4, skya5, skya6, skya7, skya8, skya9: std_logic_vector(13 downto 0);
-	signal sky8, sky9, sky10: std_logic; -- The pixel is sky
-	signal sky_q: std_logic_vector(7 downto 0);
-	-- Tile light and light type at S8, then the final light and flat texel at S9
+	-- Tile light at S8, then the final light and flat texel at S9
 	signal tl8: unsigned(3 downto 0);
-	signal ty8: unsigned(1 downto 0);
 	signal dt8: unsigned(3 downto 0);
-	signal lmod8: signed(5 downto 0); -- Light offset of the tile's light type
-	signal lsum8: signed(5 downto 0); -- Tile light + offset ...
-	signal lclamp8: signed(5 downto 0); -- ... clamped to 0..15 ...
-	signal ldist8: signed(5 downto 0); -- ... minus the distance term
+	signal ldist8: signed(5 downto 0); -- Tile light minus the distance term
 	signal fl9: unsigned(3 downto 0);
 	signal ft9: std_logic_vector(7 downto 0);
 	signal wl9: unsigned(3 downto 0);
@@ -259,19 +235,12 @@ begin
 	issue <= '1' when ((ras_state = RAS_SPAN) and (credit /= 0)) else '0';
 	pop <= fifo_valid and pix_ready_i;
 
-	-- Descriptor fields; slime (texture 6) cycles through slots 5, 8, 9, 10, the exit
-	-- switch (texture 9) uses slot 11, every other texture slot (id - 1) mod 8
+	-- Descriptor fields; the exit switch (texture 9) uses slot 8, every other texture id t
+	-- slot (t - 1) mod 8
 	desc_tex <= unsigned(desc_i(DESC_TEX_HI downto DESC_TEX_LO));
 	desc_tex_m1 <= desc_tex - 1;
+	desc_slot <= to_unsigned(EXIT_SLOT, 4) when (desc_tex = EXIT_TEX) else '0' & desc_tex_m1(2 downto 0);
 	desc_y0 <= unsigned(desc_i(DESC_Y0_HI downto DESC_Y0_LO));
-	with fx(FX_ANIM_HI downto FX_ANIM_LO) select
-		anim_slot <= to_unsigned(5, 4) when "00",
-			to_unsigned(8, 4) when "01",
-			to_unsigned(9, 4) when "10",
-			to_unsigned(10, 4) when others;
-	desc_slot <= anim_slot when (desc_tex = 6) else
-		to_unsigned(11, 4) when (desc_tex = 9) else
-		'0' & desc_tex_m1(2 downto 0);
 
 	process(clk_i, rst_i)
 	begin
@@ -279,8 +248,6 @@ begin
 			ras_state <= RAS_IDLE;
 			px <= (others => '0');
 			py <= (others => '0');
-			angle <= (others => '0');
-			fx <= (others => '0');
 			buf <= '0';
 			col <= (others => '0');
 			y1 <= (others => '0');
@@ -315,8 +282,6 @@ begin
 					if (start_i = '1') then
 						px <= unsigned(pos_x_i);
 						py <= unsigned(pos_y_i);
-						angle <= unsigned(angle_i);
-						fx <= fx_i;
 						buf <= buf_i;
 						cols <= 0;
 						credit <= CREDITS;
@@ -396,9 +361,7 @@ begin
 	-- Any bit above 21 set means v >> 16 >= 64: clamp the row to 63
 	trow <= (others => '1') when (tex_v(31 downto 22) /= 0) else tex_v(21 downto 16);
 	wall_addr <= std_logic_vector(unsigned'(slot(2 downto 0) & tcol & trow));
-	-- Animation ROM (16,384 entries) only for slots 8..11; others read address 0, unused
-	anim_addr <= std_logic_vector(unsigned'(slot(1 downto 0) & tcol & trow)) when (slot(3) = '1') else
-		(others => '0');
+	switch_addr <= std_logic_vector(unsigned'(tcol & trow));
 
 	walls: wall_rom
 		port map (
@@ -407,27 +370,19 @@ begin
 			data_o => wall_q
 		);
 
-	frames: anim_rom
+	switch_tex: switch_rom
 		port map (
 			clk_i => clk_i,
-			addr_i => anim_addr,
-			data_o => anim_q
+			addr_i => switch_addr,
+			data_o => switch_q
 		);
 
-	-- S0 -> S1: RINV(y); SKYX(col) and the sky row min(63, (y * 17) >> 5)
-	y17 <= shift_left(resize(y, 13), 4) + resize(y, 13); -- y * 17 = (y << 4) + y
-
+	-- S0 -> S1: RINV(y)
 	process(clk_i)
 	begin
 		if rising_edge(clk_i) then
 			rinv_q <= to_unsigned(RINV_TABLE(to_integer(y)), 27);
-			anim1 <= slot(3);
-			skyx1 <= to_signed(SKYX_TABLE(to_integer(col)), 11);
-			if (y17(12 downto 5) > 63) then
-				skyv1 <= (others => '1');
-			else
-				skyv1 <= y17(10 downto 5);
-			end if;
+			sw1 <= slot(3);
 		end if;
 	end process;
 
@@ -461,21 +416,8 @@ begin
 		end if;
 	end process;
 
-	-- S1: sky column u = ((angle + SKYX) >> 1) mod 256 = bits 8:1 of this sum
-	sky_u1 <= signed(resize(angle, 12)) + resize(skyx1, 12);
-
-	-- S8: light = clamp(tile light + lmod(type), 0, 15) - distance term;
-	-- fx holds a signed 5-bit offset per light type
-	with ty8 select
-		lmod8 <= resize(signed(fx(4 downto 0)), 6) when "00",
-			resize(signed(fx(9 downto 5)), 6) when "01",
-			resize(signed(fx(14 downto 10)), 6) when "10",
-			resize(signed(fx(19 downto 15)), 6) when others;
-	lsum8 <= signed(resize(tl8, 6)) + lmod8;
-	lclamp8 <= to_signed(0, 6) when (lsum8 < 0) else
-		to_signed(15, 6) when (lsum8 > 15) else
-		lsum8;
-	ldist8 <= lclamp8 - signed(resize(dt8, 6));
+	-- S8: light = tile light - distance term (clamped at 0 into S9)
+	ldist8 <= signed(resize(tl8, 6)) - signed(resize(dt8, 6));
 
 	process(clk_i)
 	begin
@@ -489,20 +431,19 @@ begin
 			ry1 <= ry;
 			wl1 <= wlight;
 
-			-- S1 -> S2: wall texel and RINV(y) have arrived; E * RINV; sky column
+			-- S1 -> S2: wall texel and RINV(y) have arrived; E * RINV
 			wall2 <= wall1;
 			ceil2 <= ceil1;
 			addr2 <= addr1;
 			rx2 <= rx1;
 			ry2 <= ry1;
 			wl2 <= wl1;
-			if (anim1 = '1') then
-				wt2 <= anim_q;
+			if (sw1 = '1') then
+				wt2 <= switch_q;
 			else
 				wt2 <= wall_q;
 			end if;
 			prod2 <= e1 * rinv_q;
-			skya2 <= std_logic_vector(sky_u1(8 downto 1)) & std_logic_vector(skyv1);
 
 			-- S2 -> S3: rd = min(DD_MAX, product >> 8); overflow when bits 33:32 /= 0
 			wall3 <= wall2;
@@ -512,7 +453,6 @@ begin
 			ry3 <= ry2;
 			wl3 <= wl2;
 			wt3 <= wt2;
-			skya3 <= skya2;
 			if (prod2(33 downto 32) /= 0) then
 				rd3 <= to_unsigned(DD_MAX, 24);
 			else
@@ -525,7 +465,6 @@ begin
 			addr4 <= addr3;
 			wl4 <= wl3;
 			wt4 <= wt3;
-			skya4 <= skya3;
 			-- min(15, rd >> 18): bits 23:22 set means rd >> 18 >= 16
 			if (rd3(23 downto 22) /= 0) then
 				dt4 <= to_unsigned(15, 4);
@@ -543,7 +482,6 @@ begin
 			wl5 <= wl4;
 			wt5 <= wt4;
 			dt5 <= dt4;
-			skya5 <= skya4;
 			prod_x <= m_rd * m_rx;
 			prod_y <= m_rd * m_ry;
 
@@ -554,7 +492,6 @@ begin
 			wl6 <= wl5;
 			wt6 <= wt5;
 			dt6 <= dt5;
-			skya6 <= skya5;
 			wx6 <= px + unsigned(prod_x(37 downto 16));
 			wy6 <= py + unsigned(prod_y(37 downto 16));
 
@@ -565,7 +502,6 @@ begin
 			wl7 <= wl6;
 			wt7 <= wt6;
 			dt7 <= dt6;
-			skya7 <= skya6;
 			u7 <= wx6(15 downto 10);
 			vv7 <= wy6(15 downto 10);
 
@@ -575,15 +511,7 @@ begin
 			wl8 <= wl7;
 			wt8 <= wt7;
 			dt8 <= dt7;
-			skya8 <= skya7;
 			tl8 <= unsigned(map_data_i(11 downto 8)); -- Tile light
-			ty8 <= unsigned(map_data_i(13 downto 12)); -- Light type
-			-- Sky: a ceiling pixel over an open tile (wall_tex 0) with bit 23 set
-			if ((ceil7 = '1') and (map_data_i(3 downto 0) = "0000") and (map_data_i(23) = '1')) then
-				sky8 <= '1';
-			else
-				sky8 <= '0';
-			end if;
 
 			-- S8 -> S9: flat texel has arrived; final light = ldist8 clamped at 0
 			wall9 <= wall8;
@@ -591,17 +519,14 @@ begin
 			wl9 <= wl8;
 			wt9 <= wt8;
 			ft9 <= flat_q;
-			sky9 <= sky8;
-			skya9 <= skya8;
 			if (ldist8 < 0) then
 				fl9 <= (others => '0');
 			else
 				fl9 <= unsigned(ldist8(3 downto 0));
 			end if;
 
-			-- S9 -> S10: palette index (light ROM) or sky texel (sky ROM) arrives
+			-- S9 -> S10: palette index (light ROM) arrives
 			addr10 <= addr9;
-			sky10 <= sky9;
 		end if;
 	end process;
 
@@ -622,7 +547,7 @@ begin
 			data_o => flat_q
 		);
 
-	-- S9: light table address, wall or floor/ceiling; sky ROM address
+	-- S9: light table address, wall or floor/ceiling
 	light_addr <= std_logic_vector(wl9) & wt9 when (wall9 = '1') else
 		std_logic_vector(fl9) & ft9;
 
@@ -633,19 +558,11 @@ begin
 			data_o => light_q
 		);
 
-	skies: sky_rom
-		port map (
-			clk_i => clk_i,
-			addr_i => skya9,
-			data_o => sky_q
-		);
-
 	------------------------------------------------------------------
 	-- S10: output FIFO (a slot was reserved at issue, so it has room)
 	------------------------------------------------------------------
 	-- Pixel word: buffer, then address y * 320 + x, then palette index
-	fifo_in <= buf & std_logic_vector(addr10) & sky_q when (sky10 = '1') else
-		buf & std_logic_vector(addr10) & light_q;
+	fifo_in <= buf & std_logic_vector(addr10) & light_q;
 
 	out_fifo: sync_fifo
 		generic map (

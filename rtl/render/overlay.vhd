@@ -10,27 +10,33 @@
 -- Target Devices: Digilent Cmod A7-35T, Artix-7 FPGAs
 -- Tool versions:  Vivado 2025.1, VHDL-93
 -- Description:    2D overlay, drawn last into the back buffer: status bar,
---                 crosshair, weapon, messages, minimap or automap, PAUSED
---                 box, death text, debug counters, and the title,
---                 briefing, score and ending pages. Bit-exact with
---                 draw_overlay() in tools/model/overlay.py.
+--                 crosshair, weapon, PAUSED box, debug counters, and the
+--                 title, death and score pages (the text screens have no
+--                 3D view under them). Bit-exact with draw_overlay() in
+--                 tools/model/overlay.py.
 --
 --                 Each screen is a program of draw commands (PROG, chosen
---                 by the game flow) run in order, later ones overwriting
+--                 by the game flow: title, death, score, or the HUD while
+--                 playing or paused) run in order, later ones overwriting
 --                 earlier ones. Each command has a condition on the HUD
---                 word. Commands:
---                   RECT  solid fill (single pixels for the crosshair)
+--                 word (always, paused, debug on). Commands:
+--                   RECT  solid fill (backgrounds, bar, crosshair arms)
 --                   TEXT  string ROM entry, 8x8 font, scale 1 or 2, lit
 --                         pixels only, optionally centered
---                   BLIT  weapon art from SRAM scaled x2, texel 255
---                         transparent
---                   MAP   every seen tile as a cell x cell square, then
---                         keys, player and direction cell
---                 String ROM: 51 strings of up to 39 characters. A run of
+--                   BLIT  weapon art (frames 43..49) from SRAM scaled x2,
+--                         texel 255 transparent
+--                 HUD: weapon at x 96, y 88 + bob; crosshair 2 pixels
+--                 thick, arms 3 long, around a 2 x 2 gap at columns
+--                 159..160 and rows 119..120; status bar (rows 208..239)
+--                 HEALTH, ARMOR, AMMO, WEAPON with equal gaps; PAUSED box
+--                 at x 97 while paused; four debug counters while the
+--                 HUD debug bit (F1) is set.
+--                 String ROM: 19 strings of up to 40 characters. A run of
 --                 one lowercase letter is a number field, right-aligned
---                 with leading spaces (seconds zero padded), like num() in
---                 the model. The 17 fields are converted to BCD at start
---                 (overlay_bcd, about 25 clocks each).
+--                 with leading spaces, like num() in the model. The 8
+--                 fields (health, armor, ammo, weapon, debug counters 0..3)
+--                 are converted to BCD at start (overlay_bcd, about 25
+--                 clocks each).
 --                 Pixels leave through one valid/ready output register,
 --                 which drops off-screen pixels like the model's put().
 --                 Clock domain: clk_i (system). Inputs must be stable from
@@ -51,6 +57,8 @@
 -- Revision 1.04 - Rifle message; strings up to 39 characters; weapon frames
 --                 51..57
 -- Revision 1.05 - No health bonus message; weapon frames 50..56
+-- Revision 1.06 - One level: no messages, minimap, automap, key squares,
+--                 briefing or ending page; weapon frames 43..49
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -72,15 +80,7 @@ entity overlay is
 		start_i: in std_logic; -- Pulse: draw the overlay
 		buf_i: in std_logic; -- Framebuffer to draw into
 		hud_i: in std_logic_vector(HUD_BITS - 1 downto 0); -- HUD word (render_types_pkg)
-		player_x_i: in std_logic_vector(POS_BITS - 1 downto 0); -- Player x, Q6.16 (map marker)
-		player_y_i: in std_logic_vector(POS_BITS - 1 downto 0); -- Player y, Q6.16
-		angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0); -- Player angle (map arrow)
-		keypos_i: in std_logic_vector(KEYPOS_BITS - 1 downto 0); -- Keys on the floor
 		debug_i: in std_logic_vector(4 * 24 - 1 downto 0); -- Debug counters 0..3
-		map_addr_o: out std_logic_vector(11 downto 0); -- Tile map read, y * 64 + x
-		map_data_i: in std_logic_vector(23 downto 0); -- Tile word, 1 clock later
-		seen_addr_o: out std_logic_vector(11 downto 0); -- Seen bit read, y * 64 + x
-		seen_data_i: in std_logic; -- Seen bit, 1 clock later
 		m_req_o: out std_logic; -- SRAM arbiter master (weapon art reads)
 		m_addr_o: out std_logic_vector(18 downto 0);
 		m_gnt_i: in std_logic;
@@ -119,55 +119,36 @@ architecture arch of overlay is
 	------------------------------------------------------------------
 	-- 16 * ramp + shade: palette ramps of 16 shades, darkest first
 	constant C_BAR: natural := 16 * 14 + 3;
-	constant C_BLUE_KEY: natural := 16 * 10 + 13;
-	constant C_RED_KEY: natural := 16 * 4 + 13;
 	constant C_TITLE_BG: natural := 16 * 4 + 2;
-	constant C_BRIEF_BG: natural := 16 * 10 + 2;
 	constant C_SCORE_BG: natural := 16 * 7 + 2;
-	constant C_END_BG: natural := 16 * 11 + 2;
-	constant MAP_WALL: natural := COLOR_LIGHT_GRAY;
-	constant MAP_OPEN: natural := COLOR_DARK_GRAY;
-	constant MAP_DOOR: natural := COLOR_YELLOW;
-	constant MAP_EXIT: natural := COLOR_LIGHT_GREEN;
-	constant MAP_PLAYER: natural := COLOR_LIGHT_RED;
-	constant MAP_DIR: natural := COLOR_YELLOW;
+	constant C_DEAD_BG: natural := 16 * 4 + 9; -- Blood red (red ramp, shade 9)
 
 	------------------------------------------------------------------
-	-- String ROM: STR_COUNT strings, STR_LEN characters each (padded)
+	-- String ROM: 19 strings, 40 characters each (padded)
 	------------------------------------------------------------------
-	-- Placeholders: a health, b armor, c ammo, d weapon, e level, f kills,
-	-- g total kills, h items, i total items, j secrets, k total secrets,
-	-- l minutes, m seconds (zero padded), n o p q debug counters 0..3
-	constant STR_LEVEL: string := "LEVEL e";
-	constant STR_LEVEL_DONE: string := "LEVEL e DONE";
-	constant STR_KILLS: string := "KILLS   fff / ggg";
-	constant STR_ITEMS: string := "ITEMS   hhh / iii";
-	constant STR_SECRETS: string := "SECRETS jjj / kkk";
-	constant STR_TIME: string := "TIME     ll:mm";
+	-- Placeholders (number fields): a health, b armor, c ammo, d weapon,
+	-- e f g h debug counters 0..3
 	constant STR_HEALTH: string := "HEALTH";
 	constant STR_ARMOR: string := "ARMOR";
 	constant STR_AMMO: string := "AMMO";
 	constant STR_WEAPON: string := "WEAPON";
-	constant STR_KEYS: string := "KEYS";
 	constant STR_V_HEALTH: string := "aaa%";
 	constant STR_V_ARMOR: string := "bbb%";
 	constant STR_V_AMMO: string := "ccc";
 	constant STR_V_WEAPON: string := "d";
-	constant STR_DBG0: string := "RENDER  nnnnnnn";
-	constant STR_DBG1: string := "SRAM    ooooooo";
-	constant STR_DBG2: string := "LATE    ppppppp";
-	constant STR_DBG3: string := "SPRITES qqqqqqq";
+	constant STR_DBG0: string := "RENDER  eeeeeee";
+	constant STR_DBG1: string := "SRAM    fffffff";
+	constant STR_DBG2: string := "LATE    ggggggg";
+	constant STR_DBG3: string := "SPRITES hhhhhhh";
 
-	constant STR_COUNT: natural := 51;
-	constant STR_LEN: natural := 39; -- Longest string (END_1); 51 x 39 fits the 2048-entry ROM
-	constant MSG_BASE: natural := 28; -- String of message id m is MSG_BASE + m - 1
-	constant BRIEF_BASE: natural := 39; -- Briefing line k of level n: BRIEF_BASE + 4 (n - 1) + k
-	subtype str_t is string(1 to STR_LEN);
-	type str_table_t is array (0 to STR_COUNT - 1) of str_t;
+	constant STR_COUNT: natural := 19;
+	constant STR_LEN: natural := 40;
+	subtype str40_t is string(1 to STR_LEN);
+	type str_table_t is array (0 to STR_COUNT - 1) of str40_t;
 	type len_table_t is array (0 to STR_COUNT - 1) of natural;
 
-	function pad(s: string) return str_t is
-		variable r: str_t := (others => ' ');
+	function pad(s: string) return str40_t is
+		variable r: str40_t := (others => ' ');
 	begin
 		for i in 1 to s'length loop
 			r(i) := s(s'low + i - 1);
@@ -175,32 +156,21 @@ architecture arch of overlay is
 		return r;
 	end function;
 
+	-- String numbers: 0 FIRST-PERSON, 1 GATE ARRAY, 2 PRESS, 3 CONGRATULATIONS, 4 YOU REACHED
+	-- THE END, 5..8 status bar labels, 9..12 status bar values, 13 PAUSED, 14 YOU DIED,
+	-- 15..18 debug counters
 	constant STRS: str_table_t := (
-		pad(TITLE_0), pad(TITLE_1), pad(TITLE_2), pad(PRESS), pad(STR_LEVEL),
-		pad(STR_LEVEL_DONE), pad(STR_KILLS), pad(STR_ITEMS), pad(STR_SECRETS), pad(STR_TIME),
-		pad(END_0), pad(END_1), pad(END_2), pad(STR_HEALTH), pad(STR_ARMOR),
-		pad(STR_AMMO), pad(STR_WEAPON), pad(STR_KEYS), pad(STR_V_HEALTH), pad(STR_V_ARMOR),
-		pad(STR_V_AMMO), pad(STR_V_WEAPON), pad(PAUSED), pad(DIED), pad(STR_DBG0),
-		pad(STR_DBG1), pad(STR_DBG2), pad(STR_DBG3), pad(MSG_1), pad(MSG_2),
-		pad(MSG_3), pad(MSG_4), pad(MSG_5), pad(MSG_6), pad(MSG_7),
-		pad(MSG_8), pad(MSG_9), pad(MSG_10), pad(MSG_11),
-		pad(BRIEF_1_0), pad(BRIEF_1_1), pad(BRIEF_1_2), pad(BRIEF_1_3), pad(BRIEF_2_0), pad(BRIEF_2_1),
-		pad(BRIEF_2_2), pad(BRIEF_2_3), pad(BRIEF_3_0), pad(BRIEF_3_1), pad(BRIEF_3_2),
-		pad(BRIEF_3_3)
+		pad(TITLE_0), pad(TITLE_1), pad(PRESS), pad(WIN_0), pad(WIN_1),
+		pad(STR_HEALTH), pad(STR_ARMOR), pad(STR_AMMO), pad(STR_WEAPON), pad(STR_V_HEALTH),
+		pad(STR_V_ARMOR), pad(STR_V_AMMO), pad(STR_V_WEAPON), pad(PAUSED), pad(DIED),
+		pad(STR_DBG0), pad(STR_DBG1), pad(STR_DBG2), pad(STR_DBG3)
 	);
 	constant LENS: len_table_t := (
-		TITLE_0'length, TITLE_1'length, TITLE_2'length, PRESS'length, STR_LEVEL'length,
-		STR_LEVEL_DONE'length, STR_KILLS'length, STR_ITEMS'length, STR_SECRETS'length,
-		STR_TIME'length, END_0'length, END_1'length, END_2'length, STR_HEALTH'length,
-		STR_ARMOR'length, STR_AMMO'length, STR_WEAPON'length, STR_KEYS'length,
+		TITLE_0'length, TITLE_1'length, PRESS'length, WIN_0'length, WIN_1'length,
+		STR_HEALTH'length, STR_ARMOR'length, STR_AMMO'length, STR_WEAPON'length,
 		STR_V_HEALTH'length, STR_V_ARMOR'length, STR_V_AMMO'length, STR_V_WEAPON'length,
 		PAUSED'length, DIED'length, STR_DBG0'length, STR_DBG1'length, STR_DBG2'length,
-		STR_DBG3'length, MSG_1'length, MSG_2'length, MSG_3'length, MSG_4'length,
-		MSG_5'length, MSG_6'length, MSG_7'length, MSG_8'length, MSG_9'length,
-		MSG_10'length, MSG_11'length, BRIEF_1_0'length, BRIEF_1_1'length, BRIEF_1_2'length,
-		BRIEF_1_3'length, BRIEF_2_0'length, BRIEF_2_1'length, BRIEF_2_2'length,
-		BRIEF_2_3'length, BRIEF_3_0'length, BRIEF_3_1'length, BRIEF_3_2'length,
-		BRIEF_3_3'length
+		STR_DBG3'length
 	);
 
 	-- Character ROM entries, 9 bits: bit 8 = 0: ASCII in 6:0; bit 8 = 1:
@@ -218,7 +188,7 @@ architecture arch of overlay is
 			for i in 1 to STR_LEN loop
 				c := STRS(s)(i);
 				code := character'pos(c);
-				if ((c >= 'a') and (c <= 'q')) then
+				if ((c >= 'a') and (c <= 'h')) then
 					-- Placeholder: its digit position is the number of the same letter after it
 					run := 0;
 					for j in i + 1 to STR_LEN loop
@@ -243,22 +213,10 @@ architecture arch of overlay is
 	constant OP_RECT: natural := 0;
 	constant OP_TEXT: natural := 1;
 	constant OP_BLIT: natural := 2;
-	constant OP_MAP: natural := 3;
-	constant OP_END: natural := 4;
+	constant OP_END: natural := 3;
 	constant C_ALWAYS: natural := 0;
-	constant C_AUTOMAP: natural := 1; -- Automap on
-	constant C_NOAUTO: natural := 2; -- Automap off
-	constant C_NOAUTO_ALIVE: natural := 3; -- Automap off and not dead
-	constant C_MSG: natural := 4; -- A message is shown
-	constant C_PAUSED: natural := 5;
-	constant C_DEAD: natural := 6;
-	constant C_DEBUG: natural := 7;
-	constant SEL_STATIC: natural := 0; -- String number from the command
-	constant SEL_MSG: natural := 1; -- Message of the HUD word
-	constant SEL_BRIEF: natural := 2; -- Briefing line (str) of the level
-	constant CM_FIXED: natural := 0; -- Color from the command
-	constant CM_KEY1: natural := 1; -- Blue if key 1 held, else dark gray
-	constant CM_KEY2: natural := 2; -- Red if key 2 held, else dark gray
+	constant C_PAUSED: natural := 1;
+	constant C_DEBUG: natural := 2;
 
 	-- Command word fields
 	constant CMD_BITS: natural := 64;
@@ -270,14 +228,13 @@ architecture arch of overlay is
 	constant CMD_X_HI: natural := 16;
 	constant CMD_Y_LO: natural := 17; -- 27:17 y, signed
 	constant CMD_Y_HI: natural := 27;
-	constant CMD_W_LO: natural := 28; -- 36:28 rect width; map cell size
+	constant CMD_W_LO: natural := 28; -- 36:28 rect width
 	constant CMD_W_HI: natural := 36;
 	constant CMD_H_LO: natural := 37; -- 45:37 rect height
 	constant CMD_H_HI: natural := 45;
 	constant CMD_COLOR_LO: natural := 46; -- 53:46 palette index
 	constant CMD_COLOR_HI: natural := 53;
-	constant CMD_MODE_LO: natural := 54; -- 55:54 RECT: color mode CM_*; TEXT: string select SEL_*
-	constant CMD_MODE_HI: natural := 55;
+	-- 55:54 unused (0)
 	constant CMD_SCALE2: natural := 56; -- TEXT: scale 2 (else 1)
 	constant CMD_CENTER: natural := 57; -- TEXT: centered (x ignored)
 	constant CMD_STR_LO: natural := 58; -- 63:58 TEXT: string number
@@ -285,7 +242,7 @@ architecture arch of overlay is
 
 	subtype cmd_word_type is std_logic_vector(CMD_BITS - 1 downto 0);
 
-	function cmd(op, cond, x, y, w, h, color, mode, scale, center, str: integer) return cmd_word_type is
+	function cmd(op, cond, x, y, w, h, color, scale, center, str: integer) return cmd_word_type is
 		variable word: cmd_word_type := (others => '0');
 	begin
 		word(CMD_OP_HI downto CMD_OP_LO) := std_logic_vector(to_unsigned(op, 3));
@@ -295,7 +252,6 @@ architecture arch of overlay is
 		word(CMD_W_HI downto CMD_W_LO) := std_logic_vector(to_unsigned(w, 9));
 		word(CMD_H_HI downto CMD_H_LO) := std_logic_vector(to_unsigned(h, 9));
 		word(CMD_COLOR_HI downto CMD_COLOR_LO) := std_logic_vector(to_unsigned(color, 8));
-		word(CMD_MODE_HI downto CMD_MODE_LO) := std_logic_vector(to_unsigned(mode, 2));
 		if (scale = 2) then
 			word(CMD_SCALE2) := '1';
 		end if;
@@ -306,86 +262,61 @@ architecture arch of overlay is
 		return word;
 	end function;
 
-	constant NOP: cmd_word_type := cmd(OP_END, C_ALWAYS, 0, 0, 0, 0, 0, 0, 1, 0, 0);
+	constant NOP: cmd_word_type := cmd(OP_END, C_ALWAYS, 0, 0, 0, 0, 0, 1, 0, 0);
 
 	constant PROG_TITLE: natural := 0;
-	constant PROG_BRIEF: natural := 6;
-	constant PROG_SCORE: natural := 14;
-	constant PROG_END: natural := 22;
-	constant PROG_HUD: natural := 28;
+	constant PROG_SCORE: natural := 5;
+	constant PROG_DEAD: natural := 10;
+	constant PROG_HUD: natural := 13;
 	type prog_type is array (0 to 63) of cmd_word_type;
-	-- cmd(op, cond, x, y, w, h, color, mode, scale, center, str)
+	-- cmd(op, cond, x, y, w, h, color, scale, center, str)
 	constant PROG: prog_type := (
 		-- Title page
-		0 => cmd(OP_RECT, C_ALWAYS, 0, 0, 320, 240, C_TITLE_BG, CM_FIXED, 1, 0, 0),
-		1 => cmd(OP_TEXT, C_ALWAYS, 0, 52, 0, 0, COLOR_YELLOW, SEL_STATIC, 2, 1, 0), -- FIRST-PERSON
-		2 => cmd(OP_TEXT, C_ALWAYS, 0, 72, 0, 0, COLOR_YELLOW, SEL_STATIC, 2, 1, 1), -- GATE ARRAY
-		3 => cmd(OP_TEXT, C_ALWAYS, 0, 106, 0, 0, COLOR_WHITE, SEL_STATIC, 1, 1, 2),
-		4 => cmd(OP_TEXT, C_ALWAYS, 0, 184, 0, 0, COLOR_WHITE, SEL_STATIC, 1, 1, 3),
-		5 => NOP,
-		-- Briefing page
-		6 => cmd(OP_RECT, C_ALWAYS, 0, 0, 320, 240, C_BRIEF_BG, CM_FIXED, 1, 0, 0),
-		7 => cmd(OP_TEXT, C_ALWAYS, 0, 30, 0, 0, COLOR_YELLOW, SEL_STATIC, 2, 1, 4),
-		8 => cmd(OP_TEXT, C_ALWAYS, 0, 80, 0, 0, COLOR_WHITE, SEL_BRIEF, 1, 1, 0),
-		9 => cmd(OP_TEXT, C_ALWAYS, 0, 94, 0, 0, COLOR_WHITE, SEL_BRIEF, 1, 1, 1),
-		10 => cmd(OP_TEXT, C_ALWAYS, 0, 108, 0, 0, COLOR_WHITE, SEL_BRIEF, 1, 1, 2),
-		11 => cmd(OP_TEXT, C_ALWAYS, 0, 122, 0, 0, COLOR_WHITE, SEL_BRIEF, 1, 1, 3),
-		12 => cmd(OP_TEXT, C_ALWAYS, 0, 196, 0, 0, COLOR_LIGHT_GRAY, SEL_STATIC, 1, 1, 3),
-		13 => NOP,
-		-- Score page
-		14 => cmd(OP_RECT, C_ALWAYS, 0, 0, 320, 240, C_SCORE_BG, CM_FIXED, 1, 0, 0),
-		15 => cmd(OP_TEXT, C_ALWAYS, 0, 30, 0, 0, COLOR_YELLOW, SEL_STATIC, 2, 1, 5),
-		16 => cmd(OP_TEXT, C_ALWAYS, 64, 80, 0, 0, COLOR_WHITE, SEL_STATIC, 1, 0, 6),
-		17 => cmd(OP_TEXT, C_ALWAYS, 64, 96, 0, 0, COLOR_WHITE, SEL_STATIC, 1, 0, 7),
-		18 => cmd(OP_TEXT, C_ALWAYS, 64, 112, 0, 0, COLOR_WHITE, SEL_STATIC, 1, 0, 8),
-		19 => cmd(OP_TEXT, C_ALWAYS, 64, 128, 0, 0, COLOR_WHITE, SEL_STATIC, 1, 0, 9),
-		20 => cmd(OP_TEXT, C_ALWAYS, 0, 196, 0, 0, COLOR_LIGHT_GRAY, SEL_STATIC, 1, 1, 3),
-		21 => NOP,
-		-- Ending page
-		22 => cmd(OP_RECT, C_ALWAYS, 0, 0, 320, 240, C_END_BG, CM_FIXED, 1, 0, 0),
-		23 => cmd(OP_TEXT, C_ALWAYS, 0, 60, 0, 0, COLOR_YELLOW, SEL_STATIC, 2, 1, 10),
-		24 => cmd(OP_TEXT, C_ALWAYS, 0, 100, 0, 0, COLOR_WHITE, SEL_STATIC, 1, 1, 11),
-		25 => cmd(OP_TEXT, C_ALWAYS, 0, 114, 0, 0, COLOR_WHITE, SEL_STATIC, 1, 1, 12),
-		26 => cmd(OP_TEXT, C_ALWAYS, 0, 196, 0, 0, COLOR_LIGHT_GRAY, SEL_STATIC, 1, 1, 3),
-		27 => NOP,
-		-- HUD over the 3D view (playing, paused, dead)
-		28 => cmd(OP_RECT, C_AUTOMAP, 0, 0, 320, 208, COLOR_BLACK, CM_FIXED, 1, 0, 0),
-		29 => cmd(OP_MAP, C_AUTOMAP, 64, 8, 3, 3, 0, 0, 1, 0, 0), -- Automap, 3 x 3 cells
-		30 => cmd(OP_BLIT, C_NOAUTO_ALIVE, 96, 88, 0, 0, 0, 0, 1, 0, 0), -- Weapon at y + bob
-		-- Crosshair
-		31 => cmd(OP_RECT, C_NOAUTO, 160, 118, 1, 1, COLOR_WHITE, CM_FIXED, 1, 0, 0),
-		32 => cmd(OP_RECT, C_NOAUTO, 160, 119, 1, 1, COLOR_WHITE, CM_FIXED, 1, 0, 0),
-		33 => cmd(OP_RECT, C_NOAUTO, 160, 121, 1, 1, COLOR_WHITE, CM_FIXED, 1, 0, 0),
-		34 => cmd(OP_RECT, C_NOAUTO, 160, 122, 1, 1, COLOR_WHITE, CM_FIXED, 1, 0, 0),
-		35 => cmd(OP_RECT, C_NOAUTO, 158, 120, 1, 1, COLOR_WHITE, CM_FIXED, 1, 0, 0),
-		36 => cmd(OP_RECT, C_NOAUTO, 159, 120, 1, 1, COLOR_WHITE, CM_FIXED, 1, 0, 0),
-		37 => cmd(OP_RECT, C_NOAUTO, 161, 120, 1, 1, COLOR_WHITE, CM_FIXED, 1, 0, 0),
-		38 => cmd(OP_RECT, C_NOAUTO, 162, 120, 1, 1, COLOR_WHITE, CM_FIXED, 1, 0, 0),
-		-- Minimap, 1 x 1 cells
-		39 => cmd(OP_RECT, C_NOAUTO, 256, 4, 64, 64, COLOR_BLACK, CM_FIXED, 1, 0, 0),
-		40 => cmd(OP_MAP, C_NOAUTO, 256, 4, 1, 1, 0, 0, 1, 0, 0),
-		-- Status bar
-		41 => cmd(OP_RECT, C_ALWAYS, 0, 208, 320, 32, C_BAR, CM_FIXED, 1, 0, 0),
-		42 => cmd(OP_TEXT, C_ALWAYS, 20, 211, 0, 0, COLOR_LIGHT_GRAY, SEL_STATIC, 1, 0, 13),
-		43 => cmd(OP_TEXT, C_ALWAYS, 97, 211, 0, 0, COLOR_LIGHT_GRAY, SEL_STATIC, 1, 0, 14),
-		44 => cmd(OP_TEXT, C_ALWAYS, 165, 211, 0, 0, COLOR_LIGHT_GRAY, SEL_STATIC, 1, 0, 15),
-		45 => cmd(OP_TEXT, C_ALWAYS, 216, 211, 0, 0, COLOR_LIGHT_GRAY, SEL_STATIC, 1, 0, 16),
-		46 => cmd(OP_TEXT, C_ALWAYS, 275, 211, 0, 0, COLOR_LIGHT_GRAY, SEL_STATIC, 1, 0, 17),
-		47 => cmd(OP_TEXT, C_ALWAYS, 14, 221, 0, 0, COLOR_YELLOW, SEL_STATIC, 2, 0, 18),
-		48 => cmd(OP_TEXT, C_ALWAYS, 87, 221, 0, 0, COLOR_YELLOW, SEL_STATIC, 2, 0, 19),
-		49 => cmd(OP_TEXT, C_ALWAYS, 159, 221, 0, 0, COLOR_YELLOW, SEL_STATIC, 2, 0, 20),
-		50 => cmd(OP_TEXT, C_ALWAYS, 233, 221, 0, 0, COLOR_YELLOW, SEL_STATIC, 2, 0, 21),
-		51 => cmd(OP_RECT, C_ALWAYS, 275, 222, 12, 12, 0, CM_KEY1, 1, 0, 0),
-		52 => cmd(OP_RECT, C_ALWAYS, 293, 222, 12, 12, 0, CM_KEY2, 1, 0, 0),
-		-- Message, PAUSED box, death text, debug counters
-		53 => cmd(OP_TEXT, C_MSG, 4, 4, 0, 0, COLOR_YELLOW, SEL_MSG, 1, 0, 0),
-		54 => cmd(OP_RECT, C_PAUSED, 97, 96, 120, 24, COLOR_BLACK, CM_FIXED, 1, 0, 0),
-		55 => cmd(OP_TEXT, C_PAUSED, 0, 100, 0, 0, COLOR_WHITE, SEL_STATIC, 2, 1, 22),
-		56 => cmd(OP_TEXT, C_DEAD, 0, 100, 0, 0, COLOR_WHITE, SEL_STATIC, 1, 1, 23),
-		57 => cmd(OP_TEXT, C_DEBUG, 4, 16, 0, 0, COLOR_LIGHT_CYAN, SEL_STATIC, 1, 0, 24),
-		58 => cmd(OP_TEXT, C_DEBUG, 4, 26, 0, 0, COLOR_LIGHT_CYAN, SEL_STATIC, 1, 0, 25),
-		59 => cmd(OP_TEXT, C_DEBUG, 4, 36, 0, 0, COLOR_LIGHT_CYAN, SEL_STATIC, 1, 0, 26),
-		60 => cmd(OP_TEXT, C_DEBUG, 4, 46, 0, 0, COLOR_LIGHT_CYAN, SEL_STATIC, 1, 0, 27),
+		0 => cmd(OP_RECT, C_ALWAYS, 0, 0, 320, 240, C_TITLE_BG, 1, 0, 0),
+		1 => cmd(OP_TEXT, C_ALWAYS, 0, 60, 0, 0, COLOR_YELLOW, 2, 1, 0), -- FIRST-PERSON
+		2 => cmd(OP_TEXT, C_ALWAYS, 0, 80, 0, 0, COLOR_YELLOW, 2, 1, 1), -- GATE ARRAY
+		3 => cmd(OP_TEXT, C_ALWAYS, 0, 184, 0, 0, COLOR_WHITE, 1, 1, 2),
+		4 => NOP,
+		-- Score page: the end of the game
+		5 => cmd(OP_RECT, C_ALWAYS, 0, 0, 320, 240, C_SCORE_BG, 1, 0, 0),
+		6 => cmd(OP_TEXT, C_ALWAYS, 0, 30, 0, 0, COLOR_YELLOW, 2, 1, 3), -- CONGRATULATIONS
+		7 => cmd(OP_TEXT, C_ALWAYS, 0, 56, 0, 0, COLOR_WHITE, 1, 1, 4),
+		8 => cmd(OP_TEXT, C_ALWAYS, 0, 196, 0, 0, COLOR_LIGHT_GRAY, 1, 1, 2),
+		9 => NOP,
+		-- Death page: plain red
+		10 => cmd(OP_RECT, C_ALWAYS, 0, 0, 320, 240, C_DEAD_BG, 1, 0, 0),
+		11 => cmd(OP_TEXT, C_ALWAYS, 0, 116, 0, 0, COLOR_WHITE, 1, 1, 14),
+		12 => NOP,
+		-- HUD over the 3D view (playing, paused)
+		13 => cmd(OP_BLIT, C_ALWAYS, 96, 88, 0, 0, 0, 1, 0, 0), -- Weapon at y + bob
+		-- Crosshair: a plus 2 pixels thick around a 2 x 2 gap at columns 159..160 and
+		-- rows 119..120, arms 3 long. The weapons are drawn x2, so their center line
+		-- falls between columns 159 and 160; an even-width crosshair shares it (a
+		-- 1-pixel one cannot), and the hitscan column 160 is inside it
+		14 => cmd(OP_RECT, C_ALWAYS, 159, 116, 2, 3, COLOR_WHITE, 1, 0, 0),
+		15 => cmd(OP_RECT, C_ALWAYS, 159, 121, 2, 3, COLOR_WHITE, 1, 0, 0),
+		16 => cmd(OP_RECT, C_ALWAYS, 156, 119, 3, 2, COLOR_WHITE, 1, 0, 0),
+		17 => cmd(OP_RECT, C_ALWAYS, 161, 119, 3, 2, COLOR_WHITE, 1, 0, 0),
+		-- Status bar: four groups with equal gaps (23 or 24 pixels) between them and at the
+		-- edges; each label and each value at its widest (100%, 200, 3) centered in its
+		-- group, counting only lit columns (a glyph is 5 of its 8 columns)
+		18 => cmd(OP_RECT, C_ALWAYS, 0, 208, 320, 32, C_BAR, 1, 0, 0),
+		19 => cmd(OP_TEXT, C_ALWAYS, 29, 211, 0, 0, COLOR_LIGHT_GRAY, 1, 0, 5), -- HEALTH
+		20 => cmd(OP_TEXT, C_ALWAYS, 115, 211, 0, 0, COLOR_LIGHT_GRAY, 1, 0, 6), -- ARMOR
+		21 => cmd(OP_TEXT, C_ALWAYS, 193, 211, 0, 0, COLOR_LIGHT_GRAY, 1, 0, 7), -- AMMO
+		22 => cmd(OP_TEXT, C_ALWAYS, 252, 211, 0, 0, COLOR_LIGHT_GRAY, 1, 0, 8), -- WEAPON
+		23 => cmd(OP_TEXT, C_ALWAYS, 23, 221, 0, 0, COLOR_YELLOW, 2, 0, 9),
+		24 => cmd(OP_TEXT, C_ALWAYS, 105, 221, 0, 0, COLOR_YELLOW, 2, 0, 10),
+		25 => cmd(OP_TEXT, C_ALWAYS, 187, 221, 0, 0, COLOR_YELLOW, 2, 0, 11),
+		26 => cmd(OP_TEXT, C_ALWAYS, 269, 221, 0, 0, COLOR_YELLOW, 2, 0, 12),
+		-- PAUSED box (3 pixels left of center, like the word: its last glyph's blank
+		-- columns), debug counters
+		27 => cmd(OP_RECT, C_PAUSED, 97, 96, 120, 24, COLOR_BLACK, 1, 0, 0),
+		28 => cmd(OP_TEXT, C_PAUSED, 0, 100, 0, 0, COLOR_WHITE, 2, 1, 13),
+		29 => cmd(OP_TEXT, C_DEBUG, 4, 16, 0, 0, COLOR_LIGHT_CYAN, 1, 0, 15),
+		30 => cmd(OP_TEXT, C_DEBUG, 4, 26, 0, 0, COLOR_LIGHT_CYAN, 1, 0, 16),
+		31 => cmd(OP_TEXT, C_DEBUG, 4, 36, 0, 0, COLOR_LIGHT_CYAN, 1, 0, 17),
+		32 => cmd(OP_TEXT, C_DEBUG, 4, 46, 0, 0, COLOR_LIGHT_CYAN, 1, 0, 18),
 		others => NOP
 	);
 
@@ -398,7 +329,7 @@ architecture arch of overlay is
 		OVERLAY_BCD_WAIT,
 		OVERLAY_FETCH, -- Read command pc, check its condition, dispatch
 		OVERLAY_NEXT, -- Command finished
-		OVERLAY_RECT, -- Fill rx, ry, rw x rh, then go to rect_ret
+		OVERLAY_RECT, -- Fill rx, ry, rw x rh, then the next command
 		OVERLAY_TXT_CHAR, -- Character ROM read
 		OVERLAY_TXT_REG, -- ROM output register (timing: the BRAM read alone is 2.4 ns)
 		OVERLAY_TXT_DEC, -- Character (or digit) known
@@ -409,29 +340,15 @@ architecture arch of overlay is
 		OVERLAY_BLIT_WAIT, -- Wait for it
 		OVERLAY_BLIT_EMIT, -- Its 2x2 pixels
 		OVERLAY_BLIT_ADV, -- Next texel
-		OVERLAY_MAP_RD, -- Tile and seen bit read of tile n
-		OVERLAY_MAP_CHK, -- Draw the cell if seen
-		OVERLAY_MAP_ADV, -- Next tile
-		OVERLAY_KEY_SETUP, -- Key slot (blue, then red)
-		OVERLAY_KEY_RD,
-		OVERLAY_KEY_CHK,
-		OVERLAY_KEY_ADV,
-		OVERLAY_TRIG_A, -- Read sin(angle)
-		OVERLAY_TRIG_B,
-		OVERLAY_TRIG_C, -- Read cos(angle) = sin(angle + 256)
-		OVERLAY_TRIG_D,
-		OVERLAY_TRIG_E, -- Player cell
-		OVERLAY_DIR, -- Direction cell
 		OVERLAY_FLUSH, -- Wait for the last pixel to leave
 		OVERLAY_DONE
 	);
 
-	type digits_type is array (0 to 16) of std_logic_vector(31 downto 0);
+	type digits_type is array (0 to 7) of std_logic_vector(31 downto 0);
 
 	signal overlay_state: overlay_state_type := OVERLAY_IDLE;
-	signal rect_ret: overlay_state_type := OVERLAY_NEXT; -- Where OVERLAY_RECT returns to
 	signal pc: natural range 0 to 63 := 0;
-	signal field: natural range 0 to 16 := 0; -- Number field being converted
+	signal field: natural range 0 to 7 := 0; -- Number field being converted
 	signal digits: digits_type := (others => (others => '0'));
 	-- Rect
 	signal rx, ry: integer range -2048 to 2047 := 0;
@@ -457,23 +374,13 @@ architecture arch of overlay is
 	signal fw, fh: natural range 0 to 127 := 0;
 	signal bx, by: integer range -2048 to 2047 := 0;
 	signal d: natural range 0 to 3 := 0;
-	-- Map
-	signal n: unsigned(11 downto 0) := (others => '0');
-	signal cell: natural range 0 to 3 := 1;
-	signal mx0, my0: integer range -2048 to 2047 := 0;
-	signal key: natural range 0 to 1 := 0;
-	signal taddr: unsigned(9 downto 0) := (others => '0');
-	signal sn, cs: integer range -65536 to 65536 := 0;
 	signal done: std_logic := '0';
 
 	-- HUD fields
 	signal flow: natural range 0 to 7;
-	signal level: natural range 0 to 3;
-	signal keys: std_logic_vector(1 downto 0);
 	signal wframe: natural range 0 to 255;
 	signal bob: natural range 0 to 7;
-	signal msg: natural range 0 to 15;
-	signal automap, debug_on: std_logic;
+	signal debug_on: std_logic;
 
 	-- Current command (PROG(pc)) and what it selects
 	signal cmd_word: cmd_word_type;
@@ -482,20 +389,15 @@ architecture arch of overlay is
 	signal cmd_x, cmd_y: integer range -1024 to 1023;
 	signal cmd_w, cmd_h: natural range 0 to 511;
 	signal cmd_color: natural range 0 to 255;
-	signal cmd_mode: natural range 0 to 3;
 	signal cmd_scale: natural range 1 to 2;
 	signal cmd_str: natural range 0 to 63;
 	signal cond_ok: std_logic; -- The command's condition holds
-	signal str_raw: natural range 0 to 127;
 	signal str_sel: natural range 0 to STR_COUNT - 1; -- String the TEXT command prints
 	signal text_len: natural range 0 to 40;
 	signal wf: natural range 0 to FRAME_TABLE'high; -- Weapon frame
-	signal tile_color: natural range 0 to 255;
-	signal key_tile: unsigned(11 downto 0); -- Tile of key slot key, y * 64 + x
-	signal key_on: std_logic; -- Key slot key is on the floor
 
 	-- Character decode: a literal, or a digit (or a leading space) of a number field
-	signal dec_f: natural range 0 to 16;
+	signal dec_f: natural range 0 to 7;
 	signal dec_pos: natural range 0 to 7;
 	signal dec_dg: std_logic_vector(31 downto 0);
 	signal dec_val: unsigned(3 downto 0);
@@ -507,7 +409,6 @@ architecture arch of overlay is
 	signal char_r: std_logic_vector(8 downto 0) := (others => '0'); -- char_q one clock later
 	signal font_bits: std_logic_vector(7 downto 0);
 	signal font_row: std_logic_vector(2 downto 0); -- row as 3 bits
-	signal sin_q: integer range -65536 to 65536 := 0;
 	signal bcd_start, bcd_done: std_logic;
 	signal bcd_value: std_logic_vector(23 downto 0);
 	signal bcd_digits: std_logic_vector(31 downto 0);
@@ -522,12 +423,8 @@ architecture arch of overlay is
 	signal pix_data: std_logic_vector(PIXW_BITS - 1 downto 0) := (others => '0');
 begin
 	flow <= to_integer(unsigned(hud_i(HUD_FLOW_HI downto HUD_FLOW_LO)));
-	level <= to_integer(unsigned(hud_i(HUD_LEVEL_HI downto HUD_LEVEL_LO)));
-	keys <= hud_i(HUD_KEYS_HI downto HUD_KEYS_LO);
 	wframe <= to_integer(unsigned(hud_i(HUD_WFRAME_HI downto HUD_WFRAME_LO)));
 	bob <= to_integer(unsigned(hud_i(HUD_BOB_HI downto HUD_BOB_LO)));
-	msg <= to_integer(unsigned(hud_i(HUD_MSG_HI downto HUD_MSG_LO)));
-	automap <= hud_i(HUD_AUTOMAP);
 	debug_on <= hud_i(HUD_DEBUG);
 
 	------------------------------------------------------------------
@@ -541,47 +438,26 @@ begin
 	cmd_w <= to_integer(unsigned(cmd_word(CMD_W_HI downto CMD_W_LO)));
 	cmd_h <= to_integer(unsigned(cmd_word(CMD_H_HI downto CMD_H_LO)));
 	cmd_color <= to_integer(unsigned(cmd_word(CMD_COLOR_HI downto CMD_COLOR_LO)));
-	cmd_mode <= to_integer(unsigned(cmd_word(CMD_MODE_HI downto CMD_MODE_LO)));
 	cmd_scale <= 2 when (cmd_word(CMD_SCALE2) = '1') else 1;
 	cmd_str <= to_integer(unsigned(cmd_word(CMD_STR_HI downto CMD_STR_LO)));
 
 	-- A command is skipped when its condition on the HUD word fails
-	cond_ok <= '0' when (((cmd_cond = C_AUTOMAP) and (automap = '0')) or
-		((cmd_cond = C_NOAUTO) and (automap = '1')) or
-		((cmd_cond = C_NOAUTO_ALIVE) and ((automap = '1') or (flow = 4))) or
-		((cmd_cond = C_MSG) and (msg = 0)) or
-		((cmd_cond = C_PAUSED) and (flow /= 3)) or
-		((cmd_cond = C_DEAD) and (flow /= 4)) or
+	cond_ok <= '0' when (((cmd_cond = C_PAUSED) and (flow /= 3)) or
 		((cmd_cond = C_DEBUG) and (debug_on = '0'))) else '1';
 
 	-- String of a TEXT command; numbers past the ROM read string 0
-	str_raw <= MSG_BASE + msg - 1 when (cmd_mode = SEL_MSG) else
-		BRIEF_BASE + 4 * (level - 1) + cmd_str when (cmd_mode = SEL_BRIEF) else
-		cmd_str;
-	str_sel <= 0 when (str_raw > STR_COUNT - 1) else str_raw;
+	str_sel <= 0 when (cmd_str > STR_COUNT - 1) else cmd_str;
 	text_len <= LENS(str_sel);
 
-	-- Guard: a weapon frame number past the table (56) reads frame 50 (the pistol)
-	wf <= wframe when (wframe <= FRAME_TABLE'high) else 50;
-
-	-- Map cell color of the tile word: special 16:14 (1..3 doors, 4 exit), texture 3:0 (0 open)
-	tile_color <= MAP_OPEN when (unsigned(map_data_i(3 downto 0)) = 0) else
-		MAP_DOOR when ((unsigned(map_data_i(16 downto 14)) >= 1) and (unsigned(map_data_i(16 downto 14)) <= 3)) else
-		MAP_EXIT when (unsigned(map_data_i(16 downto 14)) = 4) else
-		MAP_WALL;
-
-	-- Key slot, from its base bit: + 0 on the floor, + 6..1 x, + 12..7 y
-	key_tile <= unsigned(keypos_i(KEYPOS_BLUE + 12 downto KEYPOS_BLUE + 7)) &
-		unsigned(keypos_i(KEYPOS_BLUE + 6 downto KEYPOS_BLUE + 1)) when (key = 0) else
-		unsigned(keypos_i(KEYPOS_RED + 12 downto KEYPOS_RED + 7)) &
-		unsigned(keypos_i(KEYPOS_RED + 6 downto KEYPOS_RED + 1));
-	key_on <= keypos_i(KEYPOS_BLUE) when (key = 0) else keypos_i(KEYPOS_RED);
+	-- Guard: a weapon frame number past the table reads the pistol, the first of the
+	-- seven weapon frames that end the table (art.py WEAPON_BASE)
+	wf <= wframe when (wframe <= FRAME_TABLE'high) else FRAME_TABLE'high - 6;
 
 	------------------------------------------------------------------
 	-- Character decode, like num(v, width) in the model: char_r is a
 	-- literal or digit dec_pos of field dec_f (leading zeros as spaces)
 	------------------------------------------------------------------
-	dec_f <= 16 when (unsigned(char_r(4 downto 0)) > 16) else to_integer(unsigned(char_r(4 downto 0)));
+	dec_f <= 7 when (unsigned(char_r(4 downto 0)) > 7) else to_integer(unsigned(char_r(4 downto 0)));
 	dec_pos <= to_integer(unsigned(char_r(7 downto 5)));
 	dec_dg <= digits(dec_f);
 	dec_val <= unsigned(dec_dg(4 * dec_pos + 3 downto 4 * dec_pos));
@@ -594,9 +470,9 @@ begin
 		3 when (dec_dg(11 downto 8) /= "0000") else
 		2 when (dec_dg(7 downto 4) /= "0000") else
 		1;
-	-- Seconds (field 12) are zero padded; other fields blank their leading zeros
+	-- Leading zeros are blanked
 	dec_ch <= char_r(6 downto 0) when (char_r(8) = '0') else
-		std_logic_vector(resize(dec_val, 7) + 16#30#) when ((dec_f = 12) or (dec_pos = 0) or (dec_pos < ndig)) else
+		std_logic_vector(resize(dec_val, 7) + 16#30#) when ((dec_pos = 0) or (dec_pos < ndig)) else
 		"0100000"; -- 16#30# = ASCII '0'; "0100000" = space
 
 	------------------------------------------------------------------
@@ -608,7 +484,6 @@ begin
 			char_q <= CHAR_ROM(caddr);
 			-- Packs into the BRAM output register, so the decode starts from a fast flop
 			char_r <= char_q;
-			sin_q <= SIN_TABLE(to_integer(taddr));
 		end if;
 	end process;
 
@@ -628,18 +503,9 @@ begin
 		std_logic_vector(resize(unsigned(hud_i(HUD_ARMOR_HI downto HUD_ARMOR_LO)), 24)) when 1,
 		std_logic_vector(resize(unsigned(hud_i(HUD_AMMO_HI downto HUD_AMMO_LO)), 24)) when 2,
 		std_logic_vector(resize(unsigned(hud_i(HUD_WEAPON_HI downto HUD_WEAPON_LO)), 24)) when 3,
-		std_logic_vector(resize(unsigned(hud_i(HUD_LEVEL_HI downto HUD_LEVEL_LO)), 24)) when 4,
-		std_logic_vector(resize(unsigned(hud_i(HUD_KILLS_HI downto HUD_KILLS_LO)), 24)) when 5,
-		std_logic_vector(resize(unsigned(hud_i(HUD_TKILLS_HI downto HUD_TKILLS_LO)), 24)) when 6,
-		std_logic_vector(resize(unsigned(hud_i(HUD_ITEMS_HI downto HUD_ITEMS_LO)), 24)) when 7,
-		std_logic_vector(resize(unsigned(hud_i(HUD_TITEMS_HI downto HUD_TITEMS_LO)), 24)) when 8,
-		std_logic_vector(resize(unsigned(hud_i(HUD_SECRETS_HI downto HUD_SECRETS_LO)), 24)) when 9,
-		std_logic_vector(resize(unsigned(hud_i(HUD_TSECRETS_HI downto HUD_TSECRETS_LO)), 24)) when 10,
-		std_logic_vector(resize(unsigned(hud_i(HUD_TMIN_HI downto HUD_TMIN_LO)), 24)) when 11,
-		std_logic_vector(resize(unsigned(hud_i(HUD_TSEC_HI downto HUD_TSEC_LO)), 24)) when 12,
-		debug_i(23 downto 0) when 13,
-		debug_i(47 downto 24) when 14,
-		debug_i(71 downto 48) when 15,
+		debug_i(23 downto 0) when 4,
+		debug_i(47 downto 24) when 5,
+		debug_i(71 downto 48) when 6,
 		debug_i(95 downto 72) when others;
 	bcd_start <= '1' when (overlay_state = OVERLAY_BCD_GO) else '0';
 
@@ -719,7 +585,6 @@ begin
 	begin
 		if (rst_i = '1') then
 			overlay_state <= OVERLAY_IDLE;
-			rect_ret <= OVERLAY_NEXT;
 			pc <= 0;
 			field <= 0;
 			digits <= (others => (others => '0'));
@@ -751,14 +616,6 @@ begin
 			bx <= 0;
 			by <= 0;
 			d <= 0;
-			n <= (others => '0');
-			cell <= 1;
-			mx0 <= 0;
-			my0 <= 0;
-			key <= 0;
-			taddr <= (others => '0');
-			sn <= 0;
-			cs <= 0;
 			done <= '0';
 		elsif rising_edge(clk_i) then
 			done <= '0';
@@ -775,17 +632,15 @@ begin
 				when OVERLAY_BCD_WAIT =>
 					if (bcd_done = '1') then
 						digits(field) <= bcd_digits;
-						if (field = 16) then
-							-- All 17 fields converted: pick the screen's program
+						if (field = 7) then
+							-- All 8 fields converted: pick the screen's program
 							case flow is
 								when 0 =>
 									pc <= PROG_TITLE;
-								when 1 =>
-									pc <= PROG_BRIEF;
+								when 4 =>
+									pc <= PROG_DEAD;
 								when 5 =>
 									pc <= PROG_SCORE;
-								when 6 =>
-									pc <= PROG_END;
 								when others =>
 									pc <= PROG_HUD;
 							end case;
@@ -810,22 +665,7 @@ begin
 								rh <= cmd_h;
 								i <= 0;
 								j <= 0;
-								rect_ret <= OVERLAY_NEXT;
-								if (cmd_mode = CM_KEY1) then
-									if (keys(0) = '1') then
-										rc <= C_BLUE_KEY;
-									else
-										rc <= COLOR_DARK_GRAY;
-									end if;
-								elsif (cmd_mode = CM_KEY2) then
-									if (keys(1) = '1') then
-										rc <= C_RED_KEY;
-									else
-										rc <= COLOR_DARK_GRAY;
-									end if;
-								else
-									rc <= cmd_color;
-								end if;
+								rc <= cmd_color;
 								overlay_state <= OVERLAY_RECT;
 							when OP_TEXT =>
 								len <= text_len;
@@ -851,12 +691,6 @@ begin
 								bx <= cmd_x;
 								by <= cmd_y + bob;
 								overlay_state <= OVERLAY_BLIT_REQ;
-							when OP_MAP =>
-								cell <= cmd_w;
-								mx0 <= cmd_x;
-								my0 <= cmd_y;
-								n <= (others => '0');
-								overlay_state <= OVERLAY_MAP_RD;
 							when others =>
 								overlay_state <= OVERLAY_FLUSH;
 						end case;
@@ -873,7 +707,7 @@ begin
 							i <= 0;
 							if (j = rh - 1) then
 								j <= 0;
-								overlay_state <= rect_ret;
+								overlay_state <= OVERLAY_NEXT;
 							else
 								j <= j + 1;
 							end if;
@@ -979,118 +813,6 @@ begin
 						v <= v + 1;
 					end if;
 
-				-- Map: tiles 0..4095, then keys, player, direction
-				when OVERLAY_MAP_RD =>
-					overlay_state <= OVERLAY_MAP_CHK;
-
-				when OVERLAY_MAP_CHK =>
-					if (seen_data_i = '1') then
-						rc <= tile_color;
-						rx <= mx0 + to_integer(n(5 downto 0)) * cell;
-						ry <= my0 + to_integer(n(11 downto 6)) * cell;
-						rw <= cell;
-						rh <= cell;
-						i <= 0;
-						j <= 0;
-						rect_ret <= OVERLAY_MAP_ADV;
-						overlay_state <= OVERLAY_RECT;
-					elsif (n = 4095) then
-						key <= 0;
-						overlay_state <= OVERLAY_KEY_SETUP;
-					else
-						-- Unseen tile: straight to the next read (2 clocks per tile)
-						n <= n + 1;
-						overlay_state <= OVERLAY_MAP_RD;
-					end if;
-
-				when OVERLAY_MAP_ADV =>
-					if (n = 4095) then
-						key <= 0;
-						overlay_state <= OVERLAY_KEY_SETUP;
-					else
-						n <= n + 1;
-						overlay_state <= OVERLAY_MAP_RD;
-					end if;
-
-				when OVERLAY_KEY_SETUP =>
-					n <= key_tile;
-					if (key_on = '1') then
-						overlay_state <= OVERLAY_KEY_RD;
-					else
-						overlay_state <= OVERLAY_KEY_ADV;
-					end if;
-
-				when OVERLAY_KEY_RD =>
-					overlay_state <= OVERLAY_KEY_CHK;
-
-				when OVERLAY_KEY_CHK =>
-					if (seen_data_i = '1') then
-						if (key = 0) then
-							rc <= C_BLUE_KEY;
-						else
-							rc <= C_RED_KEY;
-						end if;
-						rx <= mx0 + to_integer(n(5 downto 0)) * cell;
-						ry <= my0 + to_integer(n(11 downto 6)) * cell;
-						rw <= cell;
-						rh <= cell;
-						i <= 0;
-						j <= 0;
-						rect_ret <= OVERLAY_KEY_ADV;
-						overlay_state <= OVERLAY_RECT;
-					else
-						overlay_state <= OVERLAY_KEY_ADV;
-					end if;
-
-				when OVERLAY_KEY_ADV =>
-					if (key = 0) then
-						key <= 1;
-						overlay_state <= OVERLAY_KEY_SETUP;
-					else
-						overlay_state <= OVERLAY_TRIG_A;
-					end if;
-
-				when OVERLAY_TRIG_A =>
-					taddr <= unsigned(angle_i);
-					overlay_state <= OVERLAY_TRIG_B;
-
-				when OVERLAY_TRIG_B =>
-					overlay_state <= OVERLAY_TRIG_C;
-
-				when OVERLAY_TRIG_C =>
-					sn <= sin_q;
-					taddr <= unsigned(angle_i) + 256;
-					overlay_state <= OVERLAY_TRIG_D;
-
-				when OVERLAY_TRIG_D =>
-					overlay_state <= OVERLAY_TRIG_E;
-
-				when OVERLAY_TRIG_E =>
-					-- Player cell
-					cs <= sin_q;
-					rc <= MAP_PLAYER;
-					rx <= mx0 + to_integer(unsigned(player_x_i(21 downto 16))) * cell;
-					ry <= my0 + to_integer(unsigned(player_y_i(21 downto 16))) * cell;
-					rw <= cell;
-					rh <= cell;
-					i <= 0;
-					j <= 0;
-					rect_ret <= OVERLAY_DIR;
-					overlay_state <= OVERLAY_RECT;
-
-				when OVERLAY_DIR =>
-					-- Direction cell: (p + 2 * cos) >> 16, (p + 2 * sin) >> 16
-					-- (floor division; can be -1 or 64 near the map border)
-					rx <= mx0 + to_integer(shift_right(to_signed(to_integer(unsigned(player_x_i)) + 2 * cs, 24), 16)) * cell;
-					ry <= my0 + to_integer(shift_right(to_signed(to_integer(unsigned(player_y_i)) + 2 * sn, 24), 16)) * cell;
-					rc <= MAP_DIR;
-					rw <= cell;
-					rh <= cell;
-					i <= 0;
-					j <= 0;
-					rect_ret <= OVERLAY_NEXT;
-					overlay_state <= OVERLAY_RECT;
-
 				when OVERLAY_FLUSH =>
 					if (pix_valid = '0') then
 						overlay_state <= OVERLAY_DONE;
@@ -1106,8 +828,6 @@ begin
 		end if;
 	end process;
 
-	map_addr_o <= std_logic_vector(n);
-	seen_addr_o <= std_logic_vector(n);
 	m_req_o <= '1' when (overlay_state = OVERLAY_BLIT_REQ) else '0';
 	m_addr_o <= std_logic_vector(addr);
 	pix_valid_o <= pix_valid;

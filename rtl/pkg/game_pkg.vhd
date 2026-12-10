@@ -11,17 +11,22 @@
 -- Tool versions:  Vivado 2025.1, VHDL-93
 -- Description:    Shared interface definitions: render size, SRAM arbiter
 --                 master numbers and bit layouts of the packed words passed
---                 between blocks (input snapshot, key vector, tile word,
---                 actor record, state table entry). Packed words are plain
---                 vectors so they fit in BRAM and go over the UART as is.
---                 The Python model (tools/model) uses the same layouts:
---                 change both together.
+--                 between blocks (key vector, mouse buttons, input
+--                 snapshot, tile word, actor record, state table entry),
+--                 tile special codes (1 door, 2 locked door, 4 exit
+--                 switch, 7 ramp; 3, 5 and 6 unused), display test
+--                 patterns and screen tint codes (0 none, 1 red, 2 gold).
+--                 Packed words are plain vectors so they fit in BRAM and
+--                 go over the UART as is. The Python model (tools/model)
+--                 uses the same layouts: change both together.
 --
 -- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std
 --
 -- Revision:
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First interfaces
+-- Revision 1.10 - One level: fire key K, no Ctrl, Tab or automap bit; no
+--                 light types, second locked door, secret or toxic floor
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -73,13 +78,11 @@ package game_pkg is
 	constant KEY_SPACE: natural := 12;
 	constant KEY_LSHIFT: natural := 13;
 	constant KEY_RSHIFT: natural := 14;
-	constant KEY_LCTRL: natural := 15;
-	constant KEY_RCTRL: natural := 16;
-	constant KEY_1: natural := 17;
+	constant KEY_K: natural := 15; -- Fire
+	constant KEY_1: natural := 17; -- 16 spare
 	constant KEY_2: natural := 18;
 	constant KEY_3: natural := 19;
-	constant KEY_TAB: natural := 20;
-	constant KEY_F1: natural := 21;
+	constant KEY_F1: natural := 21; -- 20 spare
 	constant KEYS_N: natural := 22;
 
 	-- Mouse button vector
@@ -106,7 +109,7 @@ package game_pkg is
 	constant SNAP_WSEL_LO: natural := 22; -- 23:22 weapon key 1..3, 0 = none
 	constant SNAP_WSEL_HI: natural := 23;
 	constant SNAP_WCYCLE: natural := 24;
-	constant SNAP_AUTOMAP: natural := 25;
+	-- 25 spare (and 39:29)
 	constant SNAP_MENU: natural := 26;
 	constant SNAP_DEBUG: natural := 27;
 	constant SNAP_WPREV: natural := 28; -- Previous weapon (mouse wheel up)
@@ -122,25 +125,22 @@ package game_pkg is
 	constant TILE_CEIL_LO: natural := 6;
 	constant TILE_CEIL_HI: natural := 7;
 	constant TILE_LIGHT_LO: natural := 8;
-	constant TILE_LIGHT_HI: natural := 11;
-	constant TILE_LTYPE_LO: natural := 12;
-	constant TILE_LTYPE_HI: natural := 13;
+	constant TILE_LIGHT_HI: natural := 11; -- 13:12 unused (0)
 	constant TILE_SPECIAL_LO: natural := 14;
 	constant TILE_SPECIAL_HI: natural := 16;
 	constant TILE_FLOORH_LO: natural := 17;
 	constant TILE_FLOORH_HI: natural := 19;
 	constant TILE_CEILH_LO: natural := 20;
 	constant TILE_CEILH_HI: natural := 22;
+	-- 23: door orientation (0 = door plane across x, 1 = across y). On a ramp tile
+	-- (special 7) ceil_tex (7:6) holds the ramp direction
 
 	-- Tile special codes
 	constant SPECIAL_NONE: natural := 0;
 	constant SPECIAL_DOOR: natural := 1;
-	constant SPECIAL_LOCKED1: natural := 2;
-	constant SPECIAL_LOCKED2: natural := 3;
+	constant SPECIAL_LOCKED: natural := 2; -- Opens with the key the Boss carries
 	constant SPECIAL_EXIT: natural := 4;
-	constant SPECIAL_SECRET: natural := 5; -- Secret floor, counted once
-	constant SPECIAL_TOXIC: natural := 6;
-	constant SPECIAL_RAMP: natural := 7;
+	constant SPECIAL_RAMP: natural := 7; -- 3, 5 and 6 are not used
 
 	------------------------------------------------------------------
 	-- Actor record (64 bits) and state table entry (22 bits)
@@ -158,7 +158,7 @@ package game_pkg is
 	constant ACTOR_HEALTH_HI: natural := 56;
 	constant ACTOR_TYPE_LO: natural := 57;
 	constant ACTOR_TYPE_HI: natural := 59;
-	constant ACTOR_FLAGS_LO: natural := 60; -- 60 active, 61 solid, 62 awake; 63 ambush (read as bit 63 in game_core)
+	constant ACTOR_FLAGS_LO: natural := 60; -- 60 active, 61 solid, 62 awake; 63 unused (0)
 	constant ACTOR_FLAGS_HI: natural := 62;
 
 	constant STATE_BITS: natural := 22;
@@ -172,7 +172,7 @@ package game_pkg is
 	constant STATE_NEXT_HI: natural := 21;
 
 	------------------------------------------------------------------
-	-- Display test patterns (display settings, test_pattern field)
+	-- Display test patterns (BTN1, or UART control word 32 bits 6:4 with bit 7 set)
 	------------------------------------------------------------------
 	constant PATTERN_FRAMEBUFFER: natural := 0;
 	constant PATTERN_BANDS: natural := 1; -- One band per output bit
@@ -183,6 +183,5 @@ package game_pkg is
 	-- Screen tint codes
 	constant TINT_NONE: natural := 0;
 	constant TINT_RED: natural := 1;
-	constant TINT_GOLD: natural := 2;
-	constant TINT_GREEN: natural := 3;
+	constant TINT_GOLD: natural := 2; -- 3 is not used
 end package game_pkg;

@@ -205,8 +205,7 @@ begin
 							addr_bytes := 0;
 							addr := 0;
 						else
-							err("unsupported command 0x" &
-								integer'image(to_integer(unsigned(cmd))));
+							err("unsupported command 0x" & to_hstring(cmd));
 							phase := P_IGNORE;
 						end if;
 					else

@@ -9,19 +9,15 @@
     uv run tools/uart/live_view.py --selftest round-trip test of the stream decoder, and
                                               stream sizes and frame rates for model frames
 
-Nothing to press: it finds the board's port, finds the link rate (12 Mbaud, else 4 or 1
-Mbaud) and shows frames until the window is closed. Unplugging, resetting or reprogramming the board
-shows "waiting for board" in the title bar and it reconnects by itself.
+Nothing to press: it finds the board's port at 12 Mbaud and shows frames until the window is
+closed. Unplugging, resetting or reprogramming the board shows "waiting for board" in the
+title bar and it reconnects by itself.
 
-Two ways to get frames:
-    stream   bitstreams with the 'V' command: the board sends each new front buffer,
-             run-length encoded and, in current bitstreams, only where it changed since
-             the frame before (delta frames; a key frame with every pixel when the
-             viewer asks, e.g. after a damaged frame) (rtl/debug/debug_port.vhd)
-    polling  older bitstreams: read the display status word for the front buffer, then
-             the 76,800 bytes with 'M'
-Both can tear (a frame swap during the transfer); the debug_uart.py "capture" command
-freezes the game for exact dumps.
+Frames come as a stream (the debug port's 'V' command, rtl/debug/debug_port.vhd): the board
+sends each new front buffer, run-length encoded, and only where it changed since the frame
+before (delta frames; a key frame with every pixel when the viewer asks, e.g. after a
+damaged frame). A frame can tear (a swap during the transfer); the debug_uart.py "capture"
+command freezes the game for exact dumps.
 
 Colors follow rtl/display/display_pixel.vhd: palette (tools/model/palette.py; the game
 never rewrites it), then the screen tint, then the 2x2 dither. The dither is shown as its
@@ -46,7 +42,7 @@ import debug_uart as du  # noqa: E402
 W, H = du.WIDTH, du.HEIGHT
 SCALE = 3  # Starting window size: 960 x 720
 PATTERN_BANDS, PATTERN_CHECKER, PATTERN_GRID, PATTERN_GRADIENT = 1, 2, 3, 4  # game_pkg
-TINTS = {1: (63, 0, 0), 2: (63, 52, 0), 3: (0, 63, 0)}  # game_pkg TINT_RED, TINT_GOLD, TINT_GREEN
+TINTS = {1: (63, 0, 0), 2: (63, 52, 0)}  # game_pkg TINT_RED, TINT_GOLD
 TITLE = "First-Person Gate Array"
 
 
@@ -172,14 +168,9 @@ class Link(threading.Thread):
         if not self.dp:
             return
         dp = self.dp
-        build = dp.read_reg(0)
-        rate = "%d Mbaud" % (dp.baud // 1_000_000)
         if dp.stream(True):
-            self.set_status("%s %s stream" % (dp.port, rate))
+            self.set_status("%s %d Mbaud" % (dp.port, dp.baud // 1_000_000))
             self.run_stream(dp)
-        else:
-            self.set_status("%s %s polling" % (dp.port, rate))
-            self.run_poll(dp, build)
 
     def run_stream(self, dp):
         dec = du.StreamDecoder()
@@ -210,23 +201,6 @@ class Link(threading.Thread):
                 # Leave the board quiet for debug_uart.py
                 dp.ser.write(b"V\x00")
                 dp.drain(limit=1.0)
-
-    def run_poll(self, dp, build):
-        # The display word: 16 in the games, 28 in the bring-up design (0 in older builds)
-        bringup = (build >> 8) & 0xFF == 0x00
-        word = 28 if bringup else 16
-        old = (build & 0xFF) < 2  # Builds before the display word: use the PC overrides
-        n = 0
-        while not self.stopping.is_set():
-            w = dp.read_reg(word)
-            front, tint, pattern, blank = (w >> 2) & 1, (w >> 4) & 3, (w >> 8) & 7, (w >> 12) & 1
-            if old:
-                ctrl = dp.read_reg(32)
-                tint = (ctrl >> 12) & 3
-                pattern = (ctrl >> 4) & 7 if ctrl & 0x80 else 0
-            pixels = dp.read_sram(du.FB_BASE[front], du.NPIX)
-            n += 1
-            self.publish(du.Frame(n, 1 | (blank << 1) | (pattern << 4), tint, 0, pixels))
 
 
 # ----------------------------------------------------------------------------------------
@@ -307,7 +281,7 @@ def selftest():
         return bytes(int(r[i:i + 2], 16) for r in rows for i in range(0, len(r), 2))
 
     samples = []
-    for name in ("page_expected.txt", "frame4_0.txt", "frame4_5.txt", "frame4_12.txt", "frame4_20.txt"):
+    for name in ("page_expected.txt", "frame4_0.txt", "frame4_5.txt", "frame4_7.txt", "frame4_8.txt"):
         if (golden / name).exists():
             samples.append((name, load(golden / name)))
     samples.append(("random noise (worst case)", bytes(rng.randrange(256) for _ in range(du.NPIX))))
@@ -353,7 +327,7 @@ def selftest():
           % ("PASS" if ok_d else "FAIL", "PASS" if ok_k else "FAIL"))
     ok = ok and ok_d and ok_k
 
-    print("\n%-34s %8s %7s %9s %9s" % ("frame", "bytes", "ratio", "12 Mbaud", "4 Mbaud"))
+    print("\n%-34s %8s %7s %9s" % ("frame", "bytes", "ratio", "12 Mbaud"))
     rows = [(name, len(du.stream_frame(p))) for name, p in samples]
     rows.append(("page, a few digits changed (delta)", len(du.stream_frame(page2, prev=page))))
     rows.append(("page, nothing changed (delta)", len(du.stream_frame(page, prev=page))))
@@ -361,11 +335,9 @@ def selftest():
     if len(frames4) >= 2:
         rows.append(("game view to another (delta)", len(du.stream_frame(frames4[1], prev=frames4[0]))))
     for name, size in rows:
-        print("%-34s %8d %6.2fx %6.1f fps %6.1f fps" % (name, size, du.NPIX / size,
-              min(60.0, 12e6 / 10 / size), min(60.0, 4e6 / 10 / size)))
-    print("%-34s %8d %7s %6.1f fps %6.1f fps" % ("polling ('M', any frame)", du.NPIX, "-",
-          12e6 / 10 / du.NPIX, 4e6 / 10 / du.NPIX))
-    print("(frame rates are link limits, capped at the game's 60)")
+        print("%-34s %8d %6.2fx %6.1f fps" % (name, size, du.NPIX / size,
+              min(59.5, 12e6 / 10 / size)))
+    print("(frame rates are link limits, capped at the game's 59.5)")
     return 0 if ok else 1
 
 

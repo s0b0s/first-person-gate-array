@@ -10,19 +10,26 @@
 -- Target Devices: Simulation only (Vivado xsim)
 -- Tool versions:  Vivado 2025.1 xsim, VHDL-2008
 -- Description:    Self-checking testbench for ray_engine against
---                 tools/model/render.py (via golden4.py). Golden files:
---                 ray4_poses.txt (27 poses: 9 flat maze, 10 level-3 height
---                 cases, 4 on the directed test map, 4 with light effects;
---                 each line ends with the fx_i effects register: lmod of light
---                 types 0..3, anim), ray4_maps.txt (tile maps), ray4_spans.txt
---                 (spans, clip entries and z of every column).
+--                 tools/model/render.py (via golden4.py; formats in its
+--                 docstring). Golden files in sim/golden/:
+--                 ray4_poses.txt (9 level 1 poses: start, turned,
+--                 half-open door, arena, ducked, wall close-up, 45 deg
+--                 corners, open doors, a DDA corner tie; per line map,
+--                 px, py, angle, eye, door count and 8 x (x y open)),
+--                 ray4_maps.txt (the level 1 tile map), ray4_spans.txt
+--                 (per column "C" with z, span and clip counts and the ray
+--                 direction, then its "S" spans and "L" clip entries).
 --                 The map RAM has 1-clock latency; desc_ready is high
 --                 READY_PCT percent of clocks.
---                 Checks: every span in order with all its fields, span count
---                 per column, every z-buffer, clip-count and clip-entry write,
---                 one done_o per frame. Prints the clocks per pose. Each
---                 pose's expectations are loaded by pose number, so a failing
---                 pose cannot shift the next.
+--                 Checks: every span in order (column, kind, y0, y1, ray
+--                 direction, last flag; walls also texture, texture
+--                 column, v0, step, light and side; floors and ceilings
+--                 e), span count per column, 320 z-buffer and clip-count
+--                 writes per pose with their values, every clip entry
+--                 (none on the flat level), one done_o per frame, no poses
+--                 left over in ray4_poses.txt. Prints the clocks and spans
+--                 per pose. Each pose's expectations are loaded by pose
+--                 number, so a failing pose cannot shift the next.
 --                 RUN_VARIANTS: READY_PCT=40 READY_PCT=100
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
@@ -33,6 +40,7 @@
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type
+-- Revision 1.02 - Nine level 1 poses, no effects or seen-tile outputs
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -63,7 +71,6 @@ architecture arch of tb_ray_engine is
 			angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0);
 			eye_i: in std_logic_vector(EYE_BITS - 1 downto 0);
 			doors_i: in std_logic_vector(DOORS_BITS - 1 downto 0);
-			fx_i: in std_logic_vector(FX_BITS - 1 downto 0);
 			map_addr_o: out std_logic_vector(11 downto 0);
 			map_data_i: in std_logic_vector(23 downto 0);
 			desc_valid_o: out std_logic;
@@ -78,15 +85,13 @@ architecture arch of tb_ray_engine is
 			ccount_we_o: out std_logic;
 			ccount_addr_o: out std_logic_vector(8 downto 0);
 			ccount_data_o: out std_logic_vector(4 downto 0);
-			seen_we_o: out std_logic;
-			seen_addr_o: out std_logic_vector(11 downto 0);
 			busy_o: out std_logic;
 			done_o: out std_logic
 		);
 	end component;
 
 	constant PERIOD: time := 10 ns;
-	constant POSES: natural := 27; -- Lines of ray4_poses.txt (checked at the end)
+	constant POSES: natural := 9; -- Lines of ray4_poses.txt (checked at the end)
 	constant MAX_SPANS: natural := 128; -- Spans per column held for checking
 
 	type tiles_t is array (0 to 4095) of std_logic_vector(23 downto 0);
@@ -103,9 +108,7 @@ architecture arch of tb_ray_engine is
 	signal angle: std_logic_vector(ANGLE_BITS - 1 downto 0) := (others => '0');
 	signal eye: std_logic_vector(EYE_BITS - 1 downto 0) := (others => '0');
 	signal doors: std_logic_vector(DOORS_BITS - 1 downto 0) := (others => '0');
-	signal fx: std_logic_vector(FX_BITS - 1 downto 0) := (others => '0');
-	signal map1, map3, map9: tiles_t := (others => (others => '0')); -- Flat maze (map 1), level 3, test map (9)
-	signal map_sel: natural := 1;
+	signal map1: tiles_t := (others => (others => '0')); -- Level 1
 	signal map_addr: std_logic_vector(11 downto 0);
 	signal map_data: std_logic_vector(23 downto 0) := (others => '0');
 	signal desc_valid: std_logic;
@@ -152,7 +155,6 @@ begin
 			angle_i => angle,
 			eye_i => eye,
 			doors_i => doors,
-			fx_i => fx,
 			map_addr_o => map_addr,
 			map_data_i => map_data,
 			desc_valid_o => desc_valid,
@@ -167,8 +169,6 @@ begin
 			ccount_we_o => ccount_we,
 			ccount_addr_o => ccount_addr,
 			ccount_data_o => ccount_data,
-			seen_we_o => open,
-			seen_addr_o => open,
 			busy_o => busy,
 			done_o => done
 		);
@@ -177,13 +177,7 @@ begin
 	process(clk)
 	begin
 		if rising_edge(clk) then
-			if (map_sel = 9) then
-				map_data <= map9(to_integer(unsigned(map_addr)));
-			elsif (map_sel = 3) then
-				map_data <= map3(to_integer(unsigned(map_addr)));
-			else
-				map_data <= map1(to_integer(unsigned(map_addr)));
-			end if;
+			map_data <= map1(to_integer(unsigned(map_addr)));
 		end if;
 	end process;
 
@@ -252,7 +246,7 @@ begin
 		variable s6: string(1 to 6);
 		variable n, hv: integer;
 		variable t: tiles_t;
-		type pose_t is array (0 to 5 + 3 * 8 + 5) of integer; -- ..., lmod 0..3, anim
+		type pose_t is array (0 to 5 + 3 * 8) of integer; -- map px py angle eye ndoors (x y open) x 8
 		variable pose: pose_t;
 		variable d: std_logic_vector(DOORS_BITS - 1 downto 0);
 		variable e: std_logic_vector(DOOR_BITS - 1 downto 0);
@@ -280,7 +274,7 @@ begin
 			end if;
 		end procedure;
 	begin
-		-- Every map in the file (each needs its own store, see map_sel)
+		-- The map file holds level 1 only
 		file_open(fm, GOLDEN_DIR & "ray4_maps.txt", read_mode);
 		while not endfile(fm) loop
 			readline(fm, l);
@@ -298,15 +292,8 @@ begin
 				end loop;
 				t(i) := std_logic_vector(to_unsigned(hv, 24));
 			end loop;
-			assert (n = 1) or (n = 3) or (n = 9) report "ray4_maps.txt: unknown map " &
-				integer'image(n) severity failure;
-			if (n = 9) then
-				map9 <= t;
-			elsif (n = 3) then
-				map3 <= t;
-			else
-				map1 <= t;
-			end if;
+			assert n = 1 report "ray4_maps.txt: unknown map " & integer'image(n) severity failure;
+			map1 <= t;
 		end loop;
 		file_close(fm);
 		file_open(fp, GOLDEN_DIR & "ray4_poses.txt", read_mode);
@@ -376,7 +363,6 @@ begin
 					integer'image(x) severity failure;
 			end loop;
 
-			map_sel <= pose(0);
 			pos_x <= std_logic_vector(to_unsigned(pose(1), POS_BITS));
 			pos_y <= std_logic_vector(to_unsigned(pose(2), POS_BITS));
 			angle <= std_logic_vector(to_unsigned(pose(3), ANGLE_BITS));
@@ -390,12 +376,6 @@ begin
 				d(DOOR_BITS * j + DOOR_BITS - 1 downto DOOR_BITS * j) := e;
 			end loop;
 			doors <= d;
-			-- Effects register: light type k's offset (signed) at 5k + 4 .. 5k, anim at 21:20
-			for j in 0 to 3 loop
-				fx(FX_LMOD_W * j + FX_LMOD_W - 1 downto FX_LMOD_W * j) <=
-					std_logic_vector(to_signed(pose(30 + j), FX_LMOD_W));
-			end loop;
-			fx(FX_ANIM_HI downto FX_ANIM_LO) <= std_logic_vector(to_unsigned(pose(34), 2));
 			dones0 := dones;
 			zw0 := zwrites;
 			cw0 := cwrites;

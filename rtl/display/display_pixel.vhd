@@ -238,10 +238,6 @@ begin
 				r := tint_chan(r, 63);
 				g := tint_chan(g, 52);
 				b := tint_chan(b, 0);
-			when TINT_GREEN =>
-				r := tint_chan(r, 0);
-				g := tint_chan(g, 63);
-				b := tint_chan(b, 0);
 			when others =>
 				null;
 		end case;

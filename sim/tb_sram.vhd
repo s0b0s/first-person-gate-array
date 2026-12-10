@@ -13,22 +13,27 @@
 --                 sram_controller against sram_model (datasheet timing).
 --                 Board wiring adds 3.5 ns (clock-to-out plus trace);
 --                 clk_sram_rd lags the 100 MHz clk_sys by 1.04 ns. Tests:
---                 1. Directed: write and read back, read-write turnarounds,
---                    back-to-back reads.
---                 2. Random traffic from all four masters in a small window
---                    (many collisions); a shadow memory updated at grant
---                    predicts every read, per-master queues check the order.
---                 3. Display deadline: 320-byte line reads from master 0
---                    finish within 320 x CYCLES + 60 cycles under full write
---                    traffic (real deadline 6,400 cycles).
---                 Throughout: model timing checks and no bus contention.
+--                 1. Directed (master 0): 16 writes read back, read-write-
+--                    read turnarounds on one address, walking ones on every
+--                    address and data bit.
+--                 2. Random traffic: masters 1 to 3 in a 40-byte window
+--                    (master 2 writes only), master 0 with occasional
+--                    8-byte read bursts in it (many collisions); a shadow
+--                    memory updated at grant predicts every read,
+--                    per-master queues check the order.
+--                 3. Display deadline: four 320-byte line reads from
+--                    master 0 each finish within 320 x CYCLES + 60 cycles
+--                    while master 2 writes flat out (real deadline 6,400
+--                    cycles).
+--                 Throughout: no bus contention, all dq_t bits equal, no
+--                 model timing errors. Prints the busy cycle count.
 --                 Monitors and the response checker hand their counts to the
 --                 stimulus process on their own signals.
 --                 RUN_VARIANTS: CYCLES=2 CYCLES=3
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
---                 IEEE.math_real, tb_pkg, sram_model, sram_controller,
---                 sram_arbiter
+--                 IEEE.math_real, tb_pkg, sram_model, sram_model_pkg,
+--                 sram_controller, sram_arbiter
 --
 -- Revision:
 -- Revision 0.01 - File Created
@@ -36,6 +41,7 @@
 -- Revision 1.01 - Procedure-based checks instead of a protected type; one
 --                 response checker process owns the shadow memory and
 --                 the read queues
+-- Revision 1.02 - Header lists the walking ones and dq_t checks
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -160,7 +166,7 @@ architecture arch of tb_sram is
 	signal m_rvalid: std_logic_vector(3 downto 0);
 	signal m_rdata: std_logic_vector(7 downto 0);
 	signal masters_done: std_logic_vector(3 downto 0) := (others => '0');
-	signal phase: natural := 0; -- 0 directed, 1 random, 2 deadline
+	signal phase: natural := 0; -- 0 directed, 1 random, 2 deadline, 3 done
 
 	-- Arbiter to controller
 	signal cmd_valid, cmd_ready, cmd_we: std_logic;
@@ -319,7 +325,7 @@ begin
 		end if;
 	end process;
 
-	-- All dq_t bits must move together (the top level uses bit 0 above)
+	-- All dq_t bits must move together (one output enable for the whole data bus)
 	process(pin_dq_t, rst)
 		variable checks, errors: natural := 0;
 	begin
@@ -390,7 +396,7 @@ begin
 		variable r: real;
 		variable checks, errors: natural := 0;
 	begin
-		-- Preload the low 4 KB and the deadline-test address through the
+		-- Preload the low 4 KB and the walking-ones addresses through the
 		-- back door so every read has a known expected value
 		-- (mod 251, a prime, so the pattern does not repeat at power-of-two strides)
 		for a in 0 to 4095 loop

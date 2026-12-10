@@ -1,15 +1,14 @@
 """Actor types, the state table and the actor record.
 
-Every enemy, item and projectile walks through a table of states (as in DOOM). A state names
+Every enemy, item and projectile walks through a table of states. A state names
 a sprite frame, a duration in frames (60 per second; 63 = forever), an action and the next
 state. Entry actions run once on entry; LOOK, CHASE and FLY run every frame in their state.
 
-Actor record (64 bits, BRAM, 32 actors):
+Actor record (64 bits, LUT RAM in the game core, 32 actors):
     15:0  x, Q6.10 tiles       31:16 y, Q6.10       38:32 state (0..127)
     44:39 timer (frames left; 63 = forever)          56:45 health (0..4095); fireballs:
           direction 0..15 (22.5 deg steps, clockwise from +x); items: item kind
-    59:57 type   62:60 flags (60 active, 61 solid, 62 awake)   63 ambush (the
-    monster ignores sound alerts and wakes only by sight or when hit)
+    59:57 type   62:60 flags (60 active, 61 solid, 62 awake)   63 unused (0)
 State table entry (22 bits): 4:0 frame, 10:5 duration, 14:11 action, 21:15 next.
 """
 
@@ -20,17 +19,18 @@ GRUNT, FIEND, BRUTE, BOSS, FIREBALL, ITEM = range(6)
 MONSTERS = (GRUNT, FIEND, BRUTE, BOSS)
 
 # Actions
-A_NONE, A_LOOK, A_CHASE, A_FACE, A_MELEE, A_SHOOT, A_FIRE, A_PAIN, A_DIE, A_REMOVE, \
-    A_FLY, A_EXPLODE = range(12)
+# Code 3 is not used (the aim state only shows its frame); PAIN and EXPLODE play a sound
+A_NONE, A_LOOK, A_CHASE = 0, 1, 2
+A_MELEE, A_SHOOT, A_FIRE, A_PAIN, A_DIE, A_REMOVE, A_FLY, A_EXPLODE = 4, 5, 6, 7, 8, 9, 10, 11
 PER_FRAME = (A_LOOK, A_CHASE, A_FLY)
 FOREVER = 63
 
 # Item kinds (in the health field of an item actor)
-I_MEDIKIT, I_ARMOR, I_BULLETS, I_SHELLS, I_SHOTGUN, I_KEY1, I_KEY2, I_RIFLE = range(8)
+I_MEDIKIT, I_ARMOR, I_BULLETS, I_SHELLS, I_SHOTGUN, I_RIFLE = range(6)
 
 # Fireball and explosion frames inside the item/effect range of the art
-# (after the 8 item kinds: an item of kind k is ITEM_BASE + k)
-F_FIRE_A, F_FIRE_B, F_EXPL_A, F_EXPL_B = ITEM_BASE + 8, ITEM_BASE + 9, ITEM_BASE + 10, ITEM_BASE + 11
+# (after the 6 item kinds: an item of kind k is ITEM_BASE + k)
+F_FIRE_A, F_FIRE_B, F_EXPL_A, F_EXPL_B = ITEM_BASE + 6, ITEM_BASE + 7, ITEM_BASE + 8, ITEM_BASE + 9
 
 
 class TypeParams:
@@ -51,6 +51,7 @@ class TypeParams:
 S_PISTOL, S_SHOTGUN, S_DOOR_OPEN, S_DOOR_CLOSE, S_ITEM, S_WEAPON, S_PLAYER_PAIN, \
     S_PLAYER_DEATH, S_SIGHT, S_SHOOT, S_FIRE, S_EXPLODE, S_CLAW, S_PAIN, S_DEATH, S_SWITCH, \
     S_NOWAY, S_BOSS_SIGHT = range(18)
+
 
 TYPES = {
     GRUNT: TypeParams(30, 40, A_SHOOT, False, 10 << 10, 31, 200, 0, S_SIGHT, S_PAIN, S_DEATH),
@@ -91,7 +92,7 @@ def build_states():
         st.add(typ, "stand", 0, 10, A_LOOK)
         st.add(typ, "chase_a", 1, 8, A_CHASE)
         st.add(typ, "chase_b", 2, 8, A_CHASE)
-        st.add(typ, "aim", 0, 10, A_FACE)
+        st.add(typ, "aim", 0, 10, A_NONE)
         ranged = TYPES[typ].ranged or A_NONE
         st.add(typ, "attack", 3, 12, ranged)
         st.add(typ, "melee", 3, 12, A_MELEE)
@@ -99,7 +100,9 @@ def build_states():
         st.add(typ, "die1", 5, 6, A_DIE)
         st.add(typ, "die2", 6, 6, A_NONE)
         st.add(typ, "die3", 7, 6, A_NONE)
-        st.add(typ, "corpse", 8, FOREVER, A_NONE)
+        # No corpses: one frame after the last dying frame the monster is removed (the slot
+        # frees up for fireballs and dropped items)
+        st.add(typ, "gone", 7, 1, A_REMOVE)
         st.link(typ, "stand", "stand")
         st.link(typ, "chase_a", "chase_b")
         st.link(typ, "chase_b", "chase_a")
@@ -109,10 +112,10 @@ def build_states():
         st.link(typ, "pain", "chase_a")
         st.link(typ, "die1", "die2")
         st.link(typ, "die2", "die3")
-        st.link(typ, "die3", "corpse")
-        st.link(typ, "corpse", "corpse")
-    # The Boss fires twice: attack (frame 3) then attack2 (frame 10)
-    st.add(BOSS, "attack2", 10, 12, A_FIRE)
+        st.link(typ, "die3", "gone")
+        st.link(typ, "gone", "gone")
+    # The Boss fires twice: attack (frame 3) then attack2 (frame 8)
+    st.add(BOSS, "attack2", 8, 12, A_FIRE)
     st.link(BOSS, "attack", "attack2")
     st.link(BOSS, "attack2", "chase_a")
     # Fireball: frames are absolute (effect range); the frame field holds frame - ITEM_BASE
@@ -155,19 +158,6 @@ def sprite_frame(typ, state, health):
     return base + frame
 
 
-# Type parameter ROM for the RTL (one 64-bit word per type 0..3)
-def type_words():
-    words = []
-    for typ in MONSTERS:
-        p = TYPES[typ]
-        k = STATES.key
-        w = p.health | (p.speed << 12) | ((1 if p.ranged == A_SHOOT else 2 if p.ranged == A_FIRE else 0) << 20)
-        w |= int(p.melee) << 22 | (p.range >> 10) << 23 | p.atk_mask << 28 | p.pain_chance << 34
-        w |= p.melee_mult << 43 | k[(typ, "chase_a")] << 46 | k[(typ, "pain")] << 53
-        words.append(w)
-    return words
-
-
 # 16 fireball directions, 22.5 deg apart, clockwise from +x (y points down the map)
 FIRE_VEL = [(round(FIRE_SPEED * __import__("math").cos(i * __import__("math").pi / 8)),
              round(FIRE_SPEED * __import__("math").sin(i * __import__("math").pi / 8)))
@@ -199,10 +189,10 @@ def direction16(dx, dy):
 def pack_actor(x, y, state, timer, health, typ, flags):
     """64-bit actor record (layout in the module docstring)."""
     return ((x & 0xFFFF) | ((y & 0xFFFF) << 16) | ((state & 127) << 32) | ((timer & 63) << 39) |
-            ((health & 4095) << 45) | ((typ & 7) << 57) | ((flags & 15) << 60))
+            ((health & 4095) << 45) | ((typ & 7) << 57) | ((flags & 7) << 60))
 
 
 def unpack_actor(w):
     return {"x": w & 0xFFFF, "y": (w >> 16) & 0xFFFF, "state": (w >> 32) & 127,
             "timer": (w >> 39) & 63, "health": (w >> 45) & 4095, "type": (w >> 57) & 7,
-            "flags": (w >> 60) & 15}
+            "flags": (w >> 60) & 7}

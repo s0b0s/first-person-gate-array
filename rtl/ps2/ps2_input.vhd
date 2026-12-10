@@ -18,7 +18,8 @@
 --                 each line open drain ('0' or 'Z') and feeds it back on
 --                 the *_i inputs. enable_i is the PWR_SENSE gate: while
 --                 '0' both devices idle and all four lines are released.
---                 Timing generics are in us, converted with CLK_HZ.
+--                 Timing generics are in us (SAMPLE_HZ in Hz), converted
+--                 with CLK_HZ.
 --                 Error counts saturate at 255; the mouse timeout byte
 --                 (ms_errors_o 23:16) also counts send errors (no reply
 --                 to a command byte within 20 ms).

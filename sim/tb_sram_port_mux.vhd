@@ -106,7 +106,7 @@ architecture arch of tb_sram_port_mux is
 		variable w: boolean;
 	begin
 		for n in 1 to OPS loop
-			-- Random idle gap (half the time none: back-to-back requests)
+			-- Random idle gap (30% of the time; else back-to-back requests)
 			uniform(s1, s2, x);
 			if (x < 0.3) then
 				uniform(s1, s2, x);

@@ -43,8 +43,8 @@
 --                 RUN_VARIANTS: BAUD=1000000 BAUD=4000000 BAUD=12000000
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std, tb_pkg,
---                 sram_model, debug_port, uart_rx, uart_tx, sram_arbiter,
---                 sram_controller
+--                 hw_pkg, sram_model, sram_model_pkg, debug_port, uart_rx,
+--                 uart_tx, sram_arbiter, sram_controller
 --
 -- Revision:
 -- Revision 0.01 - File Created

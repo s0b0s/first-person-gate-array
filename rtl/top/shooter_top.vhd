@@ -9,27 +9,36 @@
 -- Project Name:   First-Person Gate Array
 -- Target Devices: Digilent Cmod A7-35T, Artix-7 FPGAs
 -- Tool versions:  Vivado 2025.1, VHDL-93
--- Description:    The full game: title, briefing, three levels with
---                 monsters, items, weapons, keys and doors, score screens,
---                 ending; HUD, minimap, automap; sound and music;
+-- Description:    The full game: title, one level with monsters, items,
+--                 weapons, doors, the locked door (the Boss carries its
+--                 key) and the exit switch, then the end screen; death
+--                 and restart; HUD; sound effects and music;
 --                 deterministic replay.
 --                 Boot: the asset loader copies the sprite art from flash
---                 into SRAM (about 64 ms, screen black). Levels load when
---                 the game core asks (briefing, restart), then the core
---                 finishes the level reset and the renderer clears the
---                 minimap's seen bits.
+--                 into SRAM (about 61 ms, screen black). Level 1 loads
+--                 when the game core asks (after reset, from the title,
+--                 on a restart after death); a request during the art
+--                 copy waits for it. The core then finishes the level
+--                 reset.
 --                 Each frame: frame_start at the start line, ps2_input
---                 latches the snapshot, the replay unit passes or replaces
---                 it, game_core steps and pulses render_start,
---                 frame_renderer draws the back buffer; once the pixel
---                 FIFO is empty the buffers swap at vblank. Step sounds go
---                 to the audio mixer.
+--                 latches the snapshot (MOUSE_SHIFT 2: turn = mouse dx /
+--                 4), the replay unit passes or replaces it, game_core
+--                 steps and pulses render_start, frame_renderer draws the
+--                 back buffer; once the pixel FIFO is empty the buffers
+--                 swap at vblank. The step's sound commands and music
+--                 track go to the audio mixer.
 --                 Tile map port B: asset loader, then game core step, else
---                 the renderer (floor casting, minimap); never overlapping.
+--                 the renderer (floor and ceiling casting); never
+--                 overlapping.
 --                 SRAM masters: 0 display; 1 boot art copy, then sprite
 --                 and weapon reads (sram_port_mux); 2 pixel FIFO; 3 UART
 --                 and replay unit (sram_port_mux).
 --                 Flash: flash_arbiter, audio refills first, then loader.
+--                 Audio: audio_mixer (8 effect voices + music, streamed
+--                 from flash) or the tone_gen test tone into i2s_tx; the
+--                 four I2S pins stay high-impedance until PWR_SENSE has
+--                 been high for POWER_HOLD clocks (power_gate), like the
+--                 VGA pins; PS/2 lines are driven only '0' or 'Z'.
 --                 UART control registers:
 --                   32 bit 0 test tone instead of the mixer, bit 7 test
 --                      pattern override with bits 6:4, bits 13:12 tint
@@ -45,14 +54,18 @@
 --                 Clock domains: clk_sys (100 MHz), clk_pix (25 MHz),
 --                 crossed only inside display_controller.
 --
--- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std, every
---                 bring-up block, frame_renderer (and the render blocks),
---                 game_core, asset_loader, flash_arbiter, audio_mixer,
---                 replay_unit, sram_port_mux
+-- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std, hw_pkg,
+--                 game_pkg, render_types_pkg, clock_reset, power_gate,
+--                 debounce, sram_controller, sram_arbiter, sram_port_mux,
+--                 sync_fifo, display_controller, buffer_manager,
+--                 flash_reader, flash_arbiter, asset_loader, tile_map,
+--                 game_core, frame_renderer, ps2_input, replay_unit,
+--                 audio_mixer, tone_gen, i2s_tx, debug_port
 --
 -- Revision:
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
+-- Revision 1.10 - One level, sound and music kept; no seen-bit clear
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -426,13 +439,9 @@ architecture arch of shooter_top is
 			angle_o: out std_logic_vector(ANGLE_BITS - 1 downto 0);
 			eye_o: out std_logic_vector(EYE_BITS - 1 downto 0);
 			doors_o: out std_logic_vector(DOORS_BITS - 1 downto 0);
-			player_x_o: out std_logic_vector(POS_BITS - 1 downto 0);
-			player_y_o: out std_logic_vector(POS_BITS - 1 downto 0);
 			hud_o: out std_logic_vector(HUD_BITS - 1 downto 0);
-			keypos_o: out std_logic_vector(KEYPOS_BITS - 1 downto 0);
 			music_o: out std_logic_vector(1 downto 0);
 			tint_o: out std_logic_vector(1 downto 0);
-			fx_o: out std_logic_vector(FX_BITS - 1 downto 0);
 			spr_addr_i: in std_logic_vector(4 downto 0);
 			spr_data_o: out std_logic_vector(SPR_BITS - 1 downto 0);
 			spr_count_o: out std_logic_vector(5 downto 0);
@@ -457,11 +466,7 @@ architecture arch of shooter_top is
 			angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0);
 			eye_i: in std_logic_vector(EYE_BITS - 1 downto 0);
 			doors_i: in std_logic_vector(DOORS_BITS - 1 downto 0);
-			fx_i: in std_logic_vector(FX_BITS - 1 downto 0);
-			player_x_i: in std_logic_vector(POS_BITS - 1 downto 0);
-			player_y_i: in std_logic_vector(POS_BITS - 1 downto 0);
 			hud_i: in std_logic_vector(HUD_BITS - 1 downto 0);
-			keypos_i: in std_logic_vector(KEYPOS_BITS - 1 downto 0);
 			debug_i: in std_logic_vector(4 * 24 - 1 downto 0);
 			buf_i: in std_logic;
 			spr_addr_o: out std_logic_vector(4 downto 0);
@@ -472,7 +477,6 @@ architecture arch of shooter_top is
 			span_raddr_i: in std_logic_vector(4 downto 0);
 			span_rdata_o: out std_logic_vector(SPAN_BITS - 1 downto 0);
 			span_count_o: out std_logic_vector(5 downto 0);
-			seen_clear_i: in std_logic;
 			map_a_addr_o: out std_logic_vector(11 downto 0);
 			map_a_data_i: in std_logic_vector(23 downto 0);
 			map_b_addr_o: out std_logic_vector(11 downto 0);
@@ -487,8 +491,7 @@ architecture arch of shooter_top is
 			pix_data_o: out std_logic_vector(PIXW_BITS - 1 downto 0);
 			busy_o: out std_logic;
 			done_o: out std_logic;
-			cycles_o: out std_logic_vector(23 downto 0);
-			sprite_pixels_o: out std_logic_vector(15 downto 0)
+			cycles_o: out std_logic_vector(23 downto 0)
 		);
 	end component;
 	component ps2_input is
@@ -678,12 +681,12 @@ architecture arch of shooter_top is
 	-- Display and frames
 	signal d_req: std_logic;
 	signal d_addr: std_logic_vector(18 downto 0);
-	signal vblank, line_start, overrun: std_logic;
+	signal vblank, line_start: std_logic;
 	signal line: std_logic_vector(7 downto 0);
 	signal vga_r_i, vga_g_i, vga_b_i: std_logic_vector(3 downto 0);
 	signal vga_hs_i, vga_vs_i: std_logic;
 	signal vga_t: std_logic_vector(13 downto 0);
-	signal front, back, rendering: std_logic;
+	signal front, back: std_logic;
 	signal bm_frame_start, frame_done: std_logic;
 	signal frame_count, late_count: std_logic_vector(15 downto 0);
 	signal pattern_btn: unsigned(2 downto 0) := (others => '0');
@@ -757,16 +760,14 @@ architecture arch of shooter_top is
 	signal core_map_wdata: std_logic_vector(23 downto 0);
 	signal core_span_addr: std_logic_vector(4 downto 0);
 	signal core_zwall_addr: std_logic_vector(8 downto 0);
-	signal cam_x, cam_y, player_x, player_y: std_logic_vector(POS_BITS - 1 downto 0);
+	signal cam_x, cam_y: std_logic_vector(POS_BITS - 1 downto 0);
 	signal angle: std_logic_vector(ANGLE_BITS - 1 downto 0);
 	signal eye: std_logic_vector(EYE_BITS - 1 downto 0);
 	signal doors: std_logic_vector(DOORS_BITS - 1 downto 0);
 	signal hud: std_logic_vector(HUD_BITS - 1 downto 0);
-	signal keypos: std_logic_vector(KEYPOS_BITS - 1 downto 0);
 	signal music: std_logic_vector(1 downto 0);
 	signal game_tint: std_logic_vector(1 downto 0);
-	signal fx: std_logic_vector(FX_BITS - 1 downto 0);
-	signal render_start, core_busy, level_loaded: std_logic;
+	signal render_start, core_busy: std_logic;
 	signal snd_valid, snd_ready: std_logic;
 	signal snd_data: std_logic_vector(SND_BITS - 1 downto 0);
 	signal state_data: std_logic_vector(63 downto 0);
@@ -783,9 +784,8 @@ architecture arch of shooter_top is
 	signal fr_m_req: std_logic;
 	signal fr_m_addr: std_logic_vector(18 downto 0);
 	signal fr_m_gnt, fr_m_rvalid: std_logic;
-	signal render_busy, render_done: std_logic;
+	signal render_done: std_logic;
 	signal render_cycles: std_logic_vector(23 downto 0);
-	signal sprite_pixels: std_logic_vector(15 downto 0);
 	signal debug_values: std_logic_vector(4 * 24 - 1 downto 0);
 	signal pix_valid, pix_ready: std_logic;
 	signal pix_data: std_logic_vector(PIXW_BITS - 1 downto 0);
@@ -1023,7 +1023,7 @@ begin
 	pattern <= ctrl(6 downto 4) when (ctrl(7) = '1') else std_logic_vector(pattern_btn);
 	view <= "00" & blank & pattern & tint;
 	blank <= '1' when ((shown = '0') and (unsigned(pattern) = PATTERN_FRAMEBUFFER)) else '0';
-	-- The game's tint (damage, pickup, toxic floor) unless the PC overrides it
+	-- The game's tint (damage, pickup) unless the PC overrides it
 	tint <= ctrl(13 downto 12) when (ctrl(13 downto 12) /= "00") else game_tint;
 
 	display: display_controller
@@ -1049,7 +1049,7 @@ begin
 			vblank_o => vblank,
 			line_start_o => line_start,
 			line_o => line,
-			overrun_o => overrun,
+			overrun_o => open,
 			vga_r_o => vga_r_i,
 			vga_g_o => vga_g_i,
 			vga_b_o => vga_b_i,
@@ -1079,7 +1079,7 @@ begin
 			frame_start_o => bm_frame_start,
 			front_o => front,
 			back_o => back,
-			rendering_o => rendering,
+			rendering_o => open,
 			frame_count_o => frame_count,
 			late_count_o => late_count
 		);
@@ -1330,13 +1330,9 @@ begin
 			angle_o => angle,
 			eye_o => eye,
 			doors_o => doors,
-			player_x_o => player_x,
-			player_y_o => player_y,
 			hud_o => hud,
-			keypos_o => keypos,
 			music_o => music,
 			tint_o => game_tint,
-			fx_o => fx,
 			spr_addr_i => spr_addr,
 			spr_data_o => spr_data,
 			spr_count_o => spr_count,
@@ -1345,7 +1341,7 @@ begin
 			snd_valid_o => snd_valid,
 			snd_ready_i => snd_ready,
 			snd_data_o => snd_data,
-			level_loaded_o => level_loaded,
+			level_loaded_o => open,
 			state_addr_i => ctrl(4 * 32 + 6 downto 4 * 32),
 			state_data_o => state_data,
 			crc_o => crc
@@ -1365,11 +1361,7 @@ begin
 			angle_i => angle,
 			eye_i => eye,
 			doors_i => doors,
-			fx_i => fx,
-			player_x_i => player_x,
-			player_y_i => player_y,
 			hud_i => hud,
-			keypos_i => keypos,
 			debug_i => debug_values,
 			buf_i => back,
 			spr_addr_o => spr_addr,
@@ -1380,7 +1372,6 @@ begin
 			span_raddr_i => core_span_addr,
 			span_rdata_o => span_data,
 			span_count_o => span_count,
-			seen_clear_i => level_loaded,
 			map_a_addr_o => map_a_addr,
 			map_a_data_i => map_a_data,
 			map_b_addr_o => fr_map_b_addr,
@@ -1393,10 +1384,9 @@ begin
 			pix_valid_o => pix_valid,
 			pix_ready_i => pix_ready,
 			pix_data_o => pix_data,
-			busy_o => render_busy,
+			busy_o => open,
 			done_o => render_done,
-			cycles_o => render_cycles,
-			sprite_pixels_o => sprite_pixels
+			cycles_o => render_cycles
 		);
 
 	pixel_fifo: sync_fifo
@@ -1420,6 +1410,9 @@ begin
 	-- PS/2 keyboard and mouse, replay
 	------------------------------------------------------------------
 	ps2: ps2_input
+		generic map (
+			MOUSE_SHIFT => 2 -- Turn = mouse dx / 4: half the default mouse sensitivity
+		)
 		port map (
 			clk_i => clk_sys,
 			rst_i => rst_sys,
@@ -1586,8 +1579,8 @@ begin
 			tx_count_o => tx_count
 		);
 
-	-- Status words (UART register n = word n); 0..24 as in game_top, except words 1..3
-	-- (camera, used by frame capture) and 7 (art copy and level load)
+	-- Status words (UART register n = word n), with the camera (used by frame
+	-- capture) in words 1..3
 	values(0 * 32 + 31 downto 0 * 32) <= BUILD_ID;
 	values(1 * 32 + 31 downto 1 * 32) <= "0000000000" & cam_x; -- Camera x, Q6.16
 	values(2 * 32 + 31 downto 2 * 32) <= "0000000000" & cam_y; -- Camera y, Q6.16
@@ -1599,6 +1592,7 @@ begin
 	values(7 * 32 + 31 downto 7 * 32) <= x"00000" & "00" & level_num & "00" & level_status &
 		"00" & art_status;
 	values(8 * 32 + 31 downto 8 * 32) <= snapshot_held(31 downto 0);
+	-- 9: input snapshot bits 39:32 in 7:0
 	values(9 * 32 + 31 downto 9 * 32) <= x"000000" & snapshot_held(39 downto 32);
 	values(10 * 32 + 31 downto 10 * 32) <= std_logic_vector(resize(unsigned(keys), 32));
 	values(11 * 32 + 31 downto 11 * 32) <= mouse_x & mouse_y;
@@ -1608,7 +1602,7 @@ begin
 	values(14 * 32 + 31 downto 14 * 32) <= x"0000" & mouse_retries & mouse_state & '0' & mouse_buttons;
 	values(15 * 32 + 31 downto 15 * 32) <= rx_count & tx_count;
 	-- Display word: 0 PCB on, 1 locked, 2 front buffer, 5:4 tint, 10:8 pattern,
-	-- 12 blank (what the VGA output shows; live_view.py reads it when polling)
+	-- 12 blank (what the VGA output shows; tools/uart/live_view.py reads it)
 	values(16 * 32 + 31 downto 16 * 32) <= x"0000" & "000" & blank & '0' & pattern & "00" & tint &
 		'0' & front & locked & pcb_on;
 	door_words: for k in 0 to 7 generate
@@ -1618,9 +1612,11 @@ begin
 	values(25 * 32 + 31 downto 25 * 32) <= crc; -- game.state_crc() of the last frame
 	values(26 * 32 + 31 downto 26 * 32) <= state_data(31 downto 0); -- State word (ctrl 36)
 	values(27 * 32 + 31 downto 27 * 32) <= state_data(63 downto 32);
+	-- 28, 29: the HUD word (41 bits, HUD_* in render_types_pkg)
 	values(28 * 32 + 31 downto 28 * 32) <= hud(31 downto 0);
-	values(29 * 32 + 31 downto 29 * 32) <= hud(63 downto 32);
-	values(30 * 32 + 31 downto 30 * 32) <= hud(95 downto 64); -- 100:96 spare
+	values(29 * 32 + 31 downto 29 * 32) <= "00000000000000000000000" & hud(HUD_BITS - 1 downto 32);
+	values(30 * 32 + 31 downto 30 * 32) <= (others => '0'); -- Spare
+	-- 31: audio underflows 31:16, replay frames 15:0
 	values(31 * 32 + 31 downto 31 * 32) <= underflows & replay_frames;
 
 	------------------------------------------------------------------

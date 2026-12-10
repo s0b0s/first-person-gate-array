@@ -12,19 +12,21 @@
 -- Description:    Latches the 40-bit per-frame input snapshot (fields
 --                 SNAP_* in game_pkg) on frame_start_i, so the game and
 --                 the replay recorder see actions, not keys:
---                 turn: mouse dx >>> MOUSE_SHIFT, +/- KEY_TURN for
---                 Right/Left held, saturated to 12-bit signed, positive =
---                 clockwise.
+--                 turn: (mouse dx + leftover) >>> MOUSE_SHIFT, +/- KEY_TURN
+--                 for Right/Left held, saturated to 12-bit signed,
+--                 positive = clockwise. The low bits the shift drops are
+--                 the next frame's leftover, so slow motion adds up and
+--                 left and right turn alike (a plain shift rounds down).
 --                 move: +1 W or Up, -1 S or Down; strafe: +1 D, -1 A
 --                 (0 for both or neither).
---                 held: run (either Shift), fire (left button or either
---                 Ctrl), duck C, peek_l Q, peek_r E.
+--                 held: run (either Shift), fire (left button or K), duck
+--                 C, peek_l Q, peek_r E.
 --                 edges (pressed since the previous frame start): use
 --                 Space, weapon_sel 1/2/3 (lowest wins), weapon_cycle
---                 right button, automap Tab, menu Esc, debug F1.
+--                 right button, menu Esc, debug F1.
 --                 Wheel: turned toward the user since the previous frame
 --                 start = weapon_cycle (next weapon), away = weapon_prev.
---                 Bits 39:29 zero.
+--                 Bits 25 and 39:29 zero.
 --                 take_o is frame_start_i: the mouse driver shows its sums
 --                 on mouse_dx_i / mouse_dz_i that cycle and clears them at
 --                 that edge.
@@ -42,6 +44,7 @@
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Registered inputs before the turn arithmetic
 -- Revision 1.02 - Mouse wheel: next / previous weapon
+-- Revision 1.03 - Fire on K; mouse remainder carried to the next frame
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -79,6 +82,9 @@ architecture arch of input_snapshot is
 	signal keys_prev_q: std_logic_vector(KEYS_N - 1 downto 0) := (others => '0');
 	signal buttons_q: std_logic_vector(2 downto 0) := (others => '0');
 	signal right_prev_q: std_logic := '0';
+	-- Mouse counts the turn has not used yet, 0 .. 2^MOUSE_SHIFT - 1
+	signal frac: signed(16 downto 0) := (others => '0');
+	signal frac_next: signed(16 downto 0);
 	signal stage1: std_logic := '0';
 	signal valid: std_logic := '0';
 
@@ -94,7 +100,8 @@ architecture arch of input_snapshot is
 	end function;
 begin
 	-- Pipeline stage 2: the snapshot from the registered inputs
-	process(keys_q, keys_prev_q, buttons_q, dx_q, dz_q, right_prev_q)
+	process(keys_q, keys_prev_q, buttons_q, dx_q, dz_q, right_prev_q, frac)
+		variable mx: signed(16 downto 0);
 		variable turn: signed(17 downto 0);
 		variable k: std_logic_vector(KEYS_N - 1 downto 0);
 		variable pressed: std_logic_vector(KEYS_N - 1 downto 0);
@@ -106,7 +113,11 @@ begin
 
 		-- Turn: mouse then arrows, in 18 bits so nothing overflows before
 		-- the 12-bit saturation
-		turn := resize(shift_right(signed(dx_q), MOUSE_SHIFT), 18);
+		-- Floor division of motion plus leftover; the remainder (never negative) is
+		-- the next leftover
+		mx := resize(signed(dx_q), 17) + frac;
+		turn := resize(shift_right(mx, MOUSE_SHIFT), 18);
+		frac_next <= mx - shift_left(shift_right(mx, MOUSE_SHIFT), MOUSE_SHIFT);
 		if (k(KEY_RIGHT) = '1') then
 			turn := turn + KEY_TURN;
 		end if;
@@ -124,7 +135,7 @@ begin
 			k(KEY_S) or k(KEY_DOWN));
 		s(SNAP_STRAFE_HI downto SNAP_STRAFE_LO) := axis(k(KEY_D), k(KEY_A));
 		s(SNAP_RUN) := k(KEY_LSHIFT) or k(KEY_RSHIFT);
-		s(SNAP_FIRE) := buttons_q(BTN_LEFT) or k(KEY_LCTRL) or k(KEY_RCTRL);
+		s(SNAP_FIRE) := buttons_q(BTN_LEFT) or k(KEY_K);
 		s(SNAP_DUCK) := k(KEY_C);
 		s(SNAP_PEEK_L) := k(KEY_Q);
 		s(SNAP_PEEK_R) := k(KEY_E);
@@ -142,7 +153,6 @@ begin
 		if (dz_q < 0) then
 			s(SNAP_WPREV) := '1';
 		end if;
-		s(SNAP_AUTOMAP) := pressed(KEY_TAB);
 		s(SNAP_MENU) := pressed(KEY_ESC);
 		s(SNAP_DEBUG) := pressed(KEY_F1);
 		snapshot_next <= s;
@@ -157,6 +167,7 @@ begin
 			keys_prev_q <= (others => '0');
 			buttons_q <= (others => '0');
 			right_prev_q <= '0';
+			frac <= (others => '0');
 			stage1 <= '0';
 			snapshot <= (others => '0');
 			valid <= '0';
@@ -173,6 +184,7 @@ begin
 			end if;
 			if (stage1 = '1') then
 				snapshot <= snapshot_next;
+				frac <= frac_next;
 			end if;
 		end if;
 	end process;

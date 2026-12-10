@@ -15,9 +15,9 @@
 --                 Only the game's keys are kept, one bit each in keys_o
 --                 (game_pkg KEY_* positions):
 --                 plain: W 1D, A 1C, S 1B, D 23, C 21, Q 15, E 24,
---                 Esc 76, Space 29, LShift 12, RShift 59, LCtrl 14,
---                 1 16, 2 1E, 3 26, Tab 0D, F1 05
---                 E0: Up 75, Down 72, Left 6B, Right 74, RCtrl 14
+--                 Esc 76, Space 29, LShift 12, RShift 59, K 42,
+--                 1 16, 2 1E, 3 26, F1 05
+--                 E0: Up 75, Down 72, Left 6B, Right 74
 --                 Fake shifts around extended keys (E0 12, E0 59) are not
 --                 in the E0 table, so they are ignored. Pause (E1 14 77
 --                 E1 F0 14 F0 77, no break): the 7 bytes after E1 are
@@ -31,6 +31,7 @@
 -- Revision:
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
+-- Revision 1.01 - K fires; Ctrl and Tab no longer decoded
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -70,7 +71,6 @@ architecture arch of ps2_keyboard is
 				when x"72" => return KEY_DOWN;
 				when x"6B" => return KEY_LEFT;
 				when x"74" => return KEY_RIGHT;
-				when x"14" => return KEY_RCTRL;
 				when others => return NO_KEY;
 			end case;
 		else
@@ -86,11 +86,10 @@ architecture arch of ps2_keyboard is
 				when x"29" => return KEY_SPACE;
 				when x"12" => return KEY_LSHIFT;
 				when x"59" => return KEY_RSHIFT;
-				when x"14" => return KEY_LCTRL;
+				when x"42" => return KEY_K;
 				when x"16" => return KEY_1;
 				when x"1E" => return KEY_2;
 				when x"26" => return KEY_3;
-				when x"0D" => return KEY_TAB;
 				when x"05" => return KEY_F1;
 				when others => return NO_KEY;
 			end case;

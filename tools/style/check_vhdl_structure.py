@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_vhdl_style import split_code_comment  # noqa: E402
 
-# The team's header block (tools/style/headers.py writes it)
+# The project's header block (tools/style/headers.py writes it)
 HEADER_FIELDS = ["Company:", "Engineer:", "Create Date:", "Design Name:", "Module Name:",
                  "Project Name:   First-Person Gate Array", "Target Devices:", "Tool versions:",
                  "Description:", "Dependencies:", "Revision:", "Additional Comments:"]

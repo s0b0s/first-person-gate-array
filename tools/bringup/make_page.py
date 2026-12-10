@@ -16,7 +16,7 @@ rtl/top/bringup_top.vhd; keep this list in step with it:
      1 SRAM passes(31:16) errors      17 mouse errors P F T(+tx)
      2 SRAM first bad address         18 key-state vector
      3 SRAM want(15:8) got(7:0)       19 mouse X total(31:16) Y total(15:0)
-       phase(19:16)                   20 mouse buttons(3:0) state(7:4) retries(15:8)
+       phase(18:16)                   20 mouse buttons(3:0) state(7:4) retries(15:8)
      4 flash JEDEC id                 21 UART rx bytes(31:16) tx bytes(15:0)
      5 flash data bytes 0..3          22 frames(31:16) late frames(15:0)
      6 flash data bytes 4..7          23 SRAM busy cycles in the last frame

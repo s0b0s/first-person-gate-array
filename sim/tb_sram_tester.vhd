@@ -9,23 +9,28 @@
 -- Project Name:   First-Person Gate Array
 -- Target Devices: Simulation only (Vivado xsim)
 -- Tool versions:  Vivado 2025.1 xsim, VHDL-2008
--- Description:    Self-checking testbench for sram_tester through
---                 sram_arbiter, sram_controller and sram_model on a 512-byte
---                 range:
+-- Description:    Self-checking testbench for sram_tester (arbiter master
+--                 1) through sram_arbiter, sram_controller and sram_model
+--                 on the 512-byte range 0x41000..0x411FF. Each fault test
+--                 starts from reset:
 --                 1. Two clean passes: pass count rises, no errors, the SRAM
---                    holds the last LFSR pattern (back-door check).
---                 2. A data bit stuck at 0 on the board: errors counted, the
---                    first error reports the right address and data.
---                 3. A1 driven from A0 (short): only the address-in-address
---                    phase can see it.
+--                    holds the pass-2 LFSR pattern (back-door check), no
+--                    model timing errors.
+--                 2. DQ3 of the FPGA's write data stuck at 0 on the board:
+--                    errors counted; the first error is at FIRST + 3 with
+--                    data 0800 (expected 08, read 00).
+--                 3. A1 driven from A0 (short): bytes 0 and 2, and 1 and 3,
+--                    of each group of four collide; errors counted.
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std, tb_pkg,
---                 sram_model, sram_tester, sram_arbiter, sram_controller
+--                 sram_model, sram_model_pkg, sram_tester, sram_arbiter,
+--                 sram_controller
 --
 -- Revision:
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type
+-- Revision 1.02 - Header describes the address short as the code tests it
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -356,8 +361,8 @@ begin
 		-- first_data is expected (15:8) & read (7:0)
 		check(first_data = x"0800", "first error data " & to_hex(first_data), checks, errors);
 
-		-- 3. A1 shorted to A0: walking ones use FIRST..FIRST+7, so bytes
-		-- 1 and 2 collide; address-in-address catches it everywhere
+		-- 3. A1 shorted to A0 (A1 follows A0): bytes 0 and 2, and 1 and 3, of each
+		-- group of four collide; address-in-address catches it everywhere
 		enable <= '0';
 		stuck_bit <= false;
 		short_a1 <= true;

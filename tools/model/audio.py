@@ -1,7 +1,7 @@
 """Sound effects, music and the bit-accurate mixer model.
 
 Assets (original, synthesized from integer noise and simple waves): 18 sound effects and
-3 music loops, 11,025 Hz, 8-bit unsigned (128 = silence), stored in flash.
+the level's music loop, 11,025 Hz, 8-bit unsigned (128 = silence), stored in flash.
 
 Mixer (one output sample every 2,048 system clocks = 48,828.125 Hz):
     8 effect voices + 1 music voice. Each voice: position Q.16 in its sound, advancing by
@@ -12,7 +12,7 @@ Mixer (one output sample every 2,048 system clocks = 48,828.125 Hz):
     (vol 0..63, pan -31..31). Music gain: MUSIC_VOL, halved while more than 4 effects play.
     mix = sum of sample * gain per channel; out = sat16((mix * master) >> 4), master 0..63
     (default 32).
-Voice allocation (DOOM rule): the free voice with the lowest index; if none is free, replace
+Voice allocation: the free voice with the lowest index; if none is free, replace
 the lowest-priority playing sound (lowest index on ties) if its priority is lower than the
 new one's, else drop the new sound. Commands take effect at the next output sample.
 """
@@ -99,8 +99,8 @@ def sound_effects():
 SCALE = [0, 2, 3, 5, 7, 8, 10]           # natural minor
 
 
-def music_loop(level, seconds=30):
-    """A 30 s chiptune loop per level: square lead, triangle bass, noise hats; original notes."""
+def music_loop(level=1, seconds=30):
+    """A 30 s chiptune loop: square lead, triangle bass, noise hats; original notes."""
     n = int(seconds * RATE)
     bpm = 120 + 10 * level
     beat = 60.0 / bpm
@@ -136,7 +136,8 @@ def sound_blobs():
 
 
 def music_blobs():
-    return [to_u8(music_loop(l)) for l in (1, 2, 3)]
+    """The music tracks in track order (one: the level's loop)."""
+    return [to_u8(music_loop(1))]
 
 
 class Mixer:

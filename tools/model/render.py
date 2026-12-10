@@ -28,27 +28,19 @@ tile), at distance d:
        wtop = max(wtop, row(yq(Cn)))
     5. F, C = Fn, Cn; record the clip entry (z, wtop, wbot); stop if wtop > wbot
 At a solid wall (or closed door) steps 1 and 2 run at the wall distance and the wall fills the
-rest of the window. Every row is drawn exactly once. Every ceiling is its floor plus the
-tile's headroom, 64 - ceil_h * 8 (ceil_height()); on a ramp the ceiling rises with each of
-its 8 floor steps, so the headroom never changes. A textured span starts its texture at its
-own top: a wall and an upper wall at the near ceiling C, a riser at the next floor Fn
-(texel row = top - world height), so a full-height wall shows its whole texture at any floor
-height.
+rest of the window. Every row is drawn exactly once. Wall, riser and upper textures are
+anchored at yq(64) (texel row = 64 - world height); with all heights 0 and 64 this equals
+the flat column.
 A ramp rises from its floor F by rise = (floor of the next tile in its direction) - F in 8
 flat steps: step j (0 at the low end) has floor F + (rise * j) / 8. Its sub-edges along the
 ramp axis lie at (sd - dd) + ((k * dd) >> 3), k = 1..7.
 
 Floors and ceilings: rowDist = (e * RINV[y]) >> 8 with e = eye - F (floor) or C - eye
-(ceiling) and RINV[y] = (KR << 8) // dy, dy = 256 * |row - horizon| + 128 (a constant ROM).
+(ceiling) and RINV[y] = (KR << 8) // dy, dy = 256 * |row + 0.5 - horizon|, the Q.8 distance
+of the row center from the horizon line (a constant ROM).
 
-Light effects (frame registers lmod and anim, from the game):
-    light   tile light + lmod[light_type], clamped to 0..15 (light_mods(): 0 steady,
-            1 flicker, 2 strobe, 3 glow, +2 for all during the muzzle flash), then
-            darkened with distance
-    sky     a ceiling pixel over an open tile with bit 23 set is the sky texel
-            (u = ((angle + SKYX[x]) >> 1) & 255, v = min(63, (y * 17) >> 5)), no light;
-            flats[4] is the 256 x 64 sky (textures.sky())
-    anim    wall texture 6 (slime) cycles through ROM slots 5, 8, 9, 10 by anim 0..3
+Light: each tile's own light level (0..15), darkened with distance; walls crossed in y (side 1)
+one level darker.
 """
 
 import math
@@ -75,18 +67,10 @@ RAMP_STEP = {0: (1, 0), 1: (-1, 0), 2: (0, 1), 3: (0, -1)}   # direction -> (dx,
 # Span kinds
 CEIL, FLOOR, WALL = 0, 1, 2
 
-SKY_W = 256
-SLIME_TEX = 6
-SLIME_SLOTS = (5, 8, 9, 10)
-EXIT_TEX = 9                 # the exit switch's wall texture (level.SWITCH_TEX)
-EXIT_SLOT = 11
-
 SIN = [int(round(math.sin(2 * math.pi * a / 1024) * 65536)) for a in range(1024)]
 COS = [SIN[(a + 256) & 1023] for a in range(1024)]
 # Camera x per column, Q.16, floor division (Python // floors like the table generator)
 CAMX = [((2 * x + 1 - W) * 65536) // W for x in range(W)]
-# View angle offset of each column (1024 per turn), for the sky
-SKYX = [int(round(math.atan(CAMX[x] * PLANE_Q / 65536 / 65536) * 512 / math.pi)) for x in range(W)]
 
 
 def row_dy(y):
@@ -110,8 +94,8 @@ def wall_tex(t):
 
 
 def is_door(t):
-    """Doors and locked doors (specials 1, 2, 3)."""
-    return 1 <= ((t >> 14) & 7) <= 3
+    """Doors and the locked door (specials 1 and 2)."""
+    return 1 <= ((t >> 14) & 7) <= 2
 
 
 def door_orient(t):
@@ -126,39 +110,12 @@ def clamp_light(v):
     return 0 if v < 0 else (15 if v > 15 else v)
 
 
-def light_mods(n, flash):
-    """Light offsets of the four light types for frame n (0..255) of the level clock:
-    steady, flicker (hashed, about 3 frames in 8 darker by 5), strobe (16 frames dark by 8,
-    16 bright), glow (a 32-frame triangle down to -7); the muzzle flash adds 2 to all."""
-    f = 2 if flash else 0
-    flick = -5 if ((n * 40503) >> 7) & 7 < 3 else 0
-    strobe = -8 if n & 16 else 0
-    g = n & 31
-    glow = -((g if g < 16 else 31 - g) >> 1)
-    return (f, f + flick, f + strobe, f + glow)
-
-
-def light_type(t):
-    return (t >> 12) & 3
-
-
-def is_sky(t):
-    """An open, non-door tile with bit 23 set has a sky ceiling."""
-    return (t & 15) == 0 and (t >> 23) & 1 == 1
-
-
 def floor_height(t):
     return ((t >> 17) & 7) * 8
 
 
-def headroom(t):
-    """Floor-to-ceiling height of a tile: 64 - ceil_h * 8 (64 down to 8)."""
-    return 64 - ((t >> 20) & 7) * 8
-
-
 def ceil_height(t):
-    """Ceiling over the tile's own floor (a ramp's: over its low end)."""
-    return floor_height(t) + headroom(t)
+    return 64 - ((t >> 20) & 7) * 8
 
 
 def is_ramp(t):
@@ -187,18 +144,12 @@ def row_dist(y, e):
 class Frame:
     """Renderer registers for one frame (what the game hands the renderer)."""
 
-    def __init__(self, px, py, angle, eye=32, doors=(), lmod=(0, 0, 0, 0), anim=0):
+    def __init__(self, px, py, angle, eye=32, doors=()):
         self.px = px              # Q6.16
         self.py = py
         self.angle = angle & 1023
         self.eye = eye            # 0..127 units above height 0 (player floor + eye height)
         self.doors = list(doors)  # up to 8 of (tile x, tile y, open 0..64)
-        self.lmod = tuple(lmod)   # light offsets by light type, -8..2 (light_mods)
-        self.anim = anim & 3      # animated texture frame
-
-    def light(self, t):
-        """A tile's light after its light type's offset."""
-        return clamp_light(tile_light(t) + self.lmod[light_type(t)])
 
     def door_open(self, mx, my):
         for x, y, o in self.doors[:DOORS_MAX]:
@@ -247,11 +198,11 @@ class Column:
             self.spans.append({"kind": CEIL, "y0": self.wtop, "y1": b, "e": C - eye})
         self.wtop = max(self.wtop, rc)
 
-    def textured(self, y0, y1, d, tex_id, tex_col, light, side, top):
-        """A wall, riser or upper-wall span whose texture starts (row 0) at height top."""
+    def textured(self, y0, y1, d, tex_id, tex_col, light, side):
+        """A wall, riser or upper-wall span, texture anchored at height 64."""
         lh, row_of = self.proj(d)
         tex_step = (d * M_TS) >> 16
-        top_f = (HORIZON << 8) + ((lh * (self.fr.eye - top)) >> 6)
+        top_f = (HORIZON << 8) + ((lh * (self.fr.eye - 64)) >> 6)
         v0 = ((y0 * 256 + 128 - top_f) * tex_step) >> 8
         self.spans.append({"kind": WALL, "y0": y0, "y1": y1, "tex_id": tex_id, "tex_col": tex_col,
                            "v0": v0, "tex_step": tex_step, "light": light, "side": side})
@@ -265,13 +216,13 @@ class Column:
             rt = row_of(Fn)
             a = max(rt, self.wtop)
             if a <= self.wbot:
-                self.textured(a, self.wbot, d, RISER_TEX, tex_col, light, side, Fn)
+                self.textured(a, self.wbot, d, RISER_TEX, tex_col, light, side)
             self.wbot = min(self.wbot, rt - 1)
         if Cn < C:
             rb = row_of(Cn)
             b = min(rb - 1, self.wbot)
             if self.wtop <= b:
-                self.textured(self.wtop, b, d, RISER_TEX, tex_col, light, side, C)
+                self.textured(self.wtop, b, d, RISER_TEX, tex_col, light, side)
             self.wtop = max(self.wtop, rb)
         # A closed window is stored as (z, 1, 0), so rows always fit in 8 bits
         entry = (min(d >> 6, 0xFFFF), self.wtop, self.wbot) if not self.closed() else (min(d >> 6, 0xFFFF), 1, 0)
@@ -286,7 +237,7 @@ class Column:
         lh, row_of = self.proj(d)
         self.flats(row_of, F, C)
         if self.wtop <= self.wbot:
-            self.textured(self.wtop, self.wbot, d, tex_id, tex_col, light, side, C)
+            self.textured(self.wtop, self.wbot, d, tex_id, tex_col, light, side)
         self.wtop, self.wbot = 1, 0
 
 
@@ -326,7 +277,8 @@ def column(fr, x, tiles):
 
     col = Column(fr, x, rx, ry)
     t = tiles[(my & 63) * 64 + (mx & 63)]
-    light = fr.light(t)                 # light of the cell in front of the next boundary
+    light = tile_light(t)               # light of the cell in front of the next boundary
+    C = ceil_height(t)
     # Ramp state of the current tile: axis (0 x, 1 y) and step index q along +axis
     ramp_axis = None
     if is_ramp(t):
@@ -335,9 +287,7 @@ def column(fr, x, tiles):
         F = ramp_step_height(tiles, mx & 63, my & 63, t, q)
     else:
         F = floor_height(t)
-    C = F + headroom(t)                 # the ceiling keeps the headroom over every floor step
     d_enter = 0
-    cells = [(mx & 63, my & 63)]   # every cell the DDA visits (minimap "seen" bits)
     steps = 0
     z = None
     while True:
@@ -367,15 +317,13 @@ def column(fr, x, tiles):
                 Fn = ramp_step_height(tiles, cur_mx, cur_my, cur_t, q)
                 dl = max(dk, PERP_MIN)
                 lt = clamp_light(light - min(15, dl >> LIGHT_SHIFT) - ramp_axis)
-                Cn = Fn + headroom(cur_t)
-                if col.edge(dl, F, C, Fn, Cn, hit_tex_col(fr, dl, ramp_axis, rx, ry), lt, ramp_axis):
+                if col.edge(dl, F, C, Fn, C, hit_tex_col(fr, dl, ramp_axis, rx, ry), lt, ramp_axis):
                     z = min(dl >> 6, 0xFFFF)
                     break
-                F, C = Fn, Cn
+                F = Fn
             if z is not None:
                 break
         steps += 1
-        cells.append((mx & 63, my & 63))
         t = tiles[(my & 63) * 64 + (mx & 63)]
         dw = max(d_next, PERP_MIN)
         if steps >= MAX_STEPS or (wall_tex(t) != 0 and not (is_door(t) and door_orient(t) == side)):
@@ -415,25 +363,27 @@ def column(fr, x, tiles):
         else:
             ramp_axis = None
             Fn = floor_height(t)
-        Cn = Fn + headroom(t)
+        Cn = ceil_height(t)
         if Fn != F or Cn != C:
             lt = clamp_light(light - min(15, dw >> LIGHT_SHIFT) - side)
             if col.edge(dw, F, C, Fn, Cn, hit_tex_col(fr, dw, side, rx, ry), lt, side):
                 z = min(dw >> 6, 0xFFFF)
                 break
         F, C = Fn, Cn
-        light = fr.light(t)
+        light = tile_light(t)
         d_enter = d_next
 
     return {"col": x, "spans": col.spans, "clips": col.clips, "z": z, "rx": rx, "ry": ry,
-            "steps": steps, "cells": cells, "edge_d": col.divs}
+            "steps": steps, "edge_d": col.divs}
 
 
-def wall_texture_index(tex_id, anim=0):
-    """Texture ROM slot of wall texture id 1..15 (8 textures, slots 0..7; slime animates over
-    4 slots; the exit switch, texture 9, is slot 11)."""
-    if tex_id == SLIME_TEX:
-        return SLIME_SLOTS[anim & 3]
+EXIT_TEX = 9                 # the exit switch's wall texture (level.SWITCH_TEX)
+EXIT_SLOT = 8
+
+
+def wall_texture_index(tex_id):
+    """Texture ROM slot of wall texture id 1..15 (8 textures, slots 0..7; the exit switch,
+    texture 9, is slot 8)."""
     if tex_id == EXIT_TEX:
         return EXIT_SLOT
     return (tex_id - 1) & 7
@@ -447,7 +397,7 @@ def raster_spans(fr, d, tiles, walls, flats, lights, out):
             for y in range(s["y0"], s["y1"] + 1):
                 trow = min(v >> 16, 63)
                 v += s["tex_step"]
-                texel = walls[wall_texture_index(s["tex_id"], fr.anim)][s["tex_col"] * 64 + trow]
+                texel = walls[wall_texture_index(s["tex_id"])][s["tex_col"] * 64 + trow]
                 out[y] = lights[s["light"]][texel]
         else:
             for y in range(s["y0"], s["y1"] + 1):
@@ -455,11 +405,6 @@ def raster_spans(fr, d, tiles, walls, flats, lights, out):
                 wx = fr.px + ((rd * d["rx"]) >> 16)
                 wy = fr.py + ((rd * d["ry"]) >> 16)
                 t = tiles[((wy >> 16) & 63) * 64 + ((wx >> 16) & 63)]
-                if s["kind"] == CEIL and is_sky(t):
-                    su = ((fr.angle + SKYX[d["col"]]) >> 1) & (SKY_W - 1)
-                    sv = min(63, (y * 17) >> 5)
-                    out[y] = flats[4][su * 64 + sv]
-                    continue
                 u = (wx >> 10) & 63
                 vv = (wy >> 10) & 63
                 if s["kind"] == FLOOR:
@@ -469,20 +414,17 @@ def raster_spans(fr, d, tiles, walls, flats, lights, out):
                 else:
                     flat = (t >> 6) & 3
                 texel = flats[flat][vv * 64 + u]
-                lvl = clamp_light(fr.light(t) - min(15, rd >> LIGHT_SHIFT))
+                lvl = clamp_light(tile_light(t) - min(15, rd >> LIGHT_SHIFT))
                 out[y] = lights[lvl][texel]
 
 
-def render_frame(fr, tiles, walls, flats, lights, seen=None):
-    """Walls, floors and ceilings: returns (image as a flat list y * 320 + x, descriptors).
-    If seen is a set, every cell a ray visited is added to it."""
+def render_frame(fr, tiles, walls, flats, lights):
+    """Walls, floors and ceilings: returns (image as a flat list y * 320 + x, descriptors)."""
     image = [0] * (W * H)
     descs = []
     for x in range(W):
         d = column(fr, x, tiles)
         descs.append(d)
-        if seen is not None:
-            seen.update(d["cells"])
         out = [None] * H
         raster_spans(fr, d, tiles, walls, flats, lights, out)
         assert None not in out, "column %d: a row was not drawn" % x

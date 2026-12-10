@@ -1,16 +1,18 @@
 """Procedural sprite art (original): monsters, items, fireballs and first-person weapons.
 
-Index 255 is transparent. 57 frames, 196,608 bytes:
+Index 255 is transparent. 50 frames, 174,080 bytes:
 
-    0..37   monsters, 64 x 64: Grunt 0..8, Fiend 9..17, Brute 18..26, Boss 27..37
-            per type: 0 stand, 1 walk A, 2 walk B, 3 attack, 4 pain, 5..7 dying, 8 corpse
-            (the Boss adds 9, a copy of walk A that no state uses, and 10 second attack)
-    38..49  items and effects, 32 x 32 (see ITEM_FRAMES; an item of kind k is frame 38 + k)
-    50..56  first-person weapons, 64 x 64 (see WEAPON_FRAMES)
+    0..32   monsters, 64 x 64: Grunt 0..7, Fiend 8..15, Brute 16..23, Boss 24..32
+            per type: 0 stand, 1 walk A, 2 walk B, 3 attack, 4 pain, 5..7 dying (a dead monster
+            is removed after frame 7, so there is no corpse frame); the Boss adds 8, its second
+            attack
+    33..42  items and effects, 32 x 32 (see ITEM_FRAMES; an item of kind k is frame 33 + k)
+    43..49  first-person weapons, 64 x 64 (see WEAPON_FRAMES)
 
-In SRAM (copied from flash at boot to ART_BASE = 0x40000) frames are packed column-major
-(texel (u, v) at offset + u * height + v), so a sprite column is consecutive bytes.
-FRAME_TABLE gives (offset from ART_BASE, width, height) per frame.
+In SRAM (copied from flash at boot to ART_BASE = 0x40000, rtl/pkg/hw_pkg.vhd) frames are
+packed column-major (texel (u, v) at offset + u * height + v), so a sprite column is
+consecutive bytes. art_blob() returns the blob and the frame table, (offset from ART_BASE,
+width, height) per frame, which becomes FRAME_TABLE in rtl/pkg/game_tables_pkg.vhd.
 
 A texel is one world unit (1/64 tile), like wall texels, so a 64 x 64 monster stands one
 tile tall and the wall texture step works for sprites too.
@@ -22,20 +24,19 @@ T = TRANSPARENT
 GRAY, BROWN, TAN, RED, ORANGE, YELLOW, GREEN, OLIVE, TEAL, BLUE, PURPLE, FLESH, BRICK, \
     STEEL, STONE = range(1, 16)
 
-ITEM_FRAMES = ["medikit", "armor", "bullets", "shells", "shotgun", "key1", "key2",
-               "rifle", "fireball_a", "fireball_b", "explosion_a", "explosion_b"]
+ITEM_FRAMES = ["medikit", "armor", "bullets", "shells", "shotgun", "rifle", "fireball_a", "fireball_b", "explosion_a", "explosion_b"]
 WEAPON_FRAMES = ["pistol", "pistol_fire", "shotgun", "shotgun_fire", "shotgun_pump", "rifle",
                  "rifle_fire"]
 
-MONSTER_BASE = {"grunt": 0, "fiend": 9, "brute": 18, "boss": 27}
-ITEM_BASE = 38
-WEAPON_BASE = 50
-ART_BASE = 0x40000
+MONSTER_BASE = {"grunt": 0, "fiend": 8, "brute": 16, "boss": 24}
+ITEM_BASE = 33
+WEAPON_BASE = 43
 
 
 class Canvas:
-    def __init__(self, w, h):
+    def __init__(self, w, h, flat=False):
         self.w, self.h = w, h
+        self.flat = flat          # plain fill with a darker rim, no light-to-dark gradient
         self.p = [[T] * w for _ in range(h)]
 
     def put(self, x, y, c):
@@ -50,7 +51,9 @@ class Canvas:
                 dx, dy = (x - cx) / max(rx, 0.5), (y - cy) / max(ry, 0.5)
                 d = dx * dx + dy * dy
                 if d <= 1.0:
-                    s = light - (dark if d > 0.75 else 0) - int(2 * (dx + dy))
+                    s = light - (dark if d > 0.75 else 0)
+                    if not self.flat:
+                        s -= int(2 * (dx + dy))
                     self.put(x, y, ramp_index(ramp, max(1, min(15, s))))
 
     def rect(self, x0, y0, x1, y1, ramp, shade):
@@ -83,17 +86,17 @@ class Canvas:
 def humanoid(c, body, skin, pose, size=1.0, horns=False, head_ramp=None, bulk=1.0):
     """A standing figure in a 64 x 64 frame, feet on the bottom row.
 
-    pose: stand, walk_a, walk_b, attack, attack2, pain, die1, die2, die3, corpse.
+    pose: stand, walk_a, walk_b, attack, attack2, pain, die1, die2, die3.
     """
     s = size
     cx = 32
-    if pose in ("die1", "die2", "die3", "corpse"):
-        # Falling over: lower and wider each step, corpse flat on the ground
-        k = {"die1": 0.75, "die2": 0.5, "die3": 0.3, "corpse": 0.18}[pose]
+    if pose in ("die1", "die2", "die3"):
+        # Falling over: lower and wider each step
+        k = {"die1": 0.75, "die2": 0.5, "die3": 0.3}[pose]
         h = 56 * s * k
         c.ellipse(cx, 63 - h / 2, 14 * s * bulk + (1 - k) * 12, h / 2 + 2, body, 8)
         c.ellipse(cx + (1 - k) * 16, 63 - h * 0.8, 6 * s, 6 * s * max(k, 0.4), head_ramp or skin, 9)
-        if pose in ("die3", "corpse"):
+        if pose == "die3":
             for i in range(6):
                 c.put(cx - 10 + 4 * i, 62, ramp_index(RED, 6))
                 c.put(cx - 9 + 4 * i, 63, ramp_index(RED, 4))
@@ -126,28 +129,29 @@ def humanoid(c, body, skin, pose, size=1.0, horns=False, head_ramp=None, bulk=1.
         c.limb(cx + lean + 6, top + 4, cx + lean + 10, top - 2, 3, TAN, 12)
 
 
-POSES = ["stand", "walk_a", "walk_b", "attack", "pain", "die1", "die2", "die3", "corpse"]
+POSES = ["stand", "walk_a", "walk_b", "attack", "pain", "die1", "die2", "die3"]
 
 
 def monster_frames():
+    """Flat-shaded figures: each type keeps its own colors and shape (size, horns, bulk)."""
     frames = []
     for pose in POSES:  # Grunt: soldier in olive with a skin-colored head
-        c = Canvas(64, 64)
+        c = Canvas(64, 64, flat=True)
         humanoid(c, OLIVE, FLESH, pose, size=0.9)
         frames.append(c)
     for pose in POSES:  # Fiend: brown imp with horns
-        c = Canvas(64, 64)
+        c = Canvas(64, 64, flat=True)
         humanoid(c, BROWN, BRICK, pose, size=0.85, horns=True)
         frames.append(c)
     for pose in POSES:  # Brute: bulky pink demon
-        c = Canvas(64, 64)
+        c = Canvas(64, 64, flat=True)
         humanoid(c, FLESH, FLESH, pose, size=0.8, bulk=1.5, head_ramp=RED)
         frames.append(c)
-    for pose in POSES + ["walk_a", "attack2"]:  # Boss: big steel and purple
-        c = Canvas(64, 64)
+    for pose in POSES + ["attack2"]:  # Boss: big steel and purple
+        c = Canvas(64, 64, flat=True)
         humanoid(c, STEEL, PURPLE, pose, size=1.0, horns=True, bulk=1.3, head_ramp=PURPLE)
         frames.append(c)
-    assert len(frames) == 38
+    assert len(frames) == 33
     return frames
 
 
@@ -214,11 +218,6 @@ def item_frame(name):
         c.rect(24, 22, 30, 25, BROWN, 9)                # stock
         c.rect(26, 26, 30, 27, BROWN, 8)                # its lower edge, dropping
         c.rect(30, 22, 30, 27, BROWN, 4)                # butt
-    elif name in ("key1", "key2"):
-        ramp = BLUE if name == "key1" else RED
-        c.ellipse(12, 22, 5, 5, ramp, 13)
-        c.rect(16, 21, 28, 23, ramp, 12)
-        c.rect(24, 24, 25, 27, ramp, 12)
     elif name in ("fireball_a", "fireball_b"):
         r = 9 if name == "fireball_a" else 11
         c.ellipse(16, 16, r, r, ORANGE, 13)
@@ -250,6 +249,20 @@ def item_frame(name):
     return c
 
 
+def fist(c, x, y, rx, ry, thumb):
+    """A fist seen from behind: the palm, a few knuckle marks along its top and the thumb on
+    the left (thumb -1) or right (+1) side."""
+    c.ellipse(x, y, rx, ry, FLESH, 10, 3)
+    for k in range(-rx + 2, rx - 1, 3):
+        c.put(x + k, y - ry + 2, ramp_index(FLESH, 6))
+    c.ellipse(x + thumb * rx, y - 1, 2, ry - 1, FLESH, 12, 3)
+
+
+def arm(c, x0, y0, x1, y1, width):
+    """A forearm from (x0, y0) at the bottom edge up to the wrist at (x1, y1)."""
+    c.limb(x0, y0, x1, y1, width, FLESH, 8)
+
+
 def flash(c, cx, cy, rx, ry, core_rx, core_ry):
     """Muzzle flash: a yellow burst with an orange core, centered on (cx, cy). Flat shaded
     (no top-left light) so it stays symmetric about the gun's center line cx (31.5 for a
@@ -263,8 +276,12 @@ def flash(c, cx, cy, rx, ry, core_rx, core_ry):
 
 
 def weapon_frame(name):
-    """First-person weapons seen from behind. A firing frame draws its muzzle flash first:
-    the flash is beyond the muzzle, so the gun covers the part of it that overlaps."""
+    """First-person weapons, seen from behind and held low in the middle of the view. The
+    overlay draws the frame at x2 with texel (32, 16) on the crosshair, so every muzzle ends
+    just below that point and the flash is centered on it (the pistol's 3 texels higher,
+    above its taller sights). A firing frame draws the flash
+    first: it is beyond the muzzle, so the gun covers the part of it that overlaps. Rows
+    60..63 hide behind the status bar."""
     c = Canvas(64, 64)
     if name.startswith("pistol"):
         # Upright pistol in a thumbs-forward two-handed grip, seen from behind: the right
@@ -274,8 +291,8 @@ def weapon_frame(name):
         # the forearms meet in a V from the bottom corners
         if name == "pistol_fire":
             flash(c, 31.5, 13, 9, 8, 4, 3)
-        c.limb(12, 63, 26, 50, 13, FLESH, 10)           # left forearm
-        c.limb(55, 63, 41, 45, 14, FLESH, 9)            # right forearm
+        arm(c, 12, 63, 26, 50, 13)                      # left forearm
+        arm(c, 55, 63, 41, 45, 14)                      # right forearm
         c.rect(26, 20, 37, 32, STEEL, 8)                # slide
         c.rect(26, 20, 37, 21, STEEL, 12)               # light on its top
         c.rect(26, 16, 27, 20, STEEL, 6)                # rear sight, two posts
@@ -292,35 +309,51 @@ def weapon_frame(name):
         c.ellipse(21.5, 40.5, 2.2, 4.5, FLESH, 13, 4)   # left thumb beside it
         c.rect(21, 36, 22, 36, FLESH, 15)
     elif name.startswith("shotgun"):
+        # Pump shotgun: barrel over the magazine tube, a wooden forend in the left hand (6
+        # rows lower on the pump frame), steel receiver, wooden stock in the right hand
         if name == "shotgun_fire":
-            flash(c, 31.5, 15, 12, 10, 6, 5)           # barrels at 25..30 and 33..38
+            flash(c, 31.5, 16, 9, 6, 5, 3)             # barrel at 30..33
         drop = 6 if name == "shotgun_pump" else 0
-        c.rect(25, 24 + drop, 30, 63, STEEL, 8)
-        c.rect(33, 24 + drop, 38, 63, STEEL, 9)
-        c.rect(23, 44 + drop, 40, 63, BROWN, 9)
-        c.limb(14, 63, 26, 52 + drop, 10, FLESH, 10)
-        c.limb(50, 63, 40, 54 + drop, 10, FLESH, 9)
+        c.rect(29, 26, 34, 44, STEEL, 6)                # magazine tube
+        c.rect(30, 20, 33, 44, STEEL, 10)               # barrel
+        c.rect(31, 19, 32, 19, YELLOW, 13)              # bead sight
+        c.rect(27, 30 + drop, 36, 40 + drop, BROWN, 9)  # forend
+        for gy in (32, 35, 38):
+            c.rect(28, gy + drop, 35, gy + drop, BROWN, 5)
+        c.rect(26, 44, 37, 52, STEEL, 7)                # receiver
+        c.rect(27, 45, 36, 45, STEEL, 11)
+        c.rect(25, 52, 38, 63, BROWN, 8)                # stock
+        arm(c, 19, 63, 23, 42 + drop, 13)               # left forearm to the forend
+        fist(c, 25, 37 + drop, 5, 5, 1)
+        arm(c, 47, 63, 41, 56, 12)                      # right forearm to the grip
+        fist(c, 39, 53, 6, 5, -1)
     elif name.startswith("rifle"):
-        # Seen from behind: long thin barrel, handguard, receiver with carry handle, two hands
+        # Rifle: thin barrel with the front sight, ribbed handguard in the left hand,
+        # receiver with a carry handle, magazine, right hand on the pistol grip
         if name == "rifle_fire":
-            flash(c, 31.5, 3, 9, 6, 5, 3)              # around the muzzle block (29..34),
-                                                        # which hides its middle
-        c.rect(30, 4, 33, 26, STEEL, 7)
-        c.rect(29, 2, 34, 5, STEEL, 9)
-        c.rect(27, 24, 36, 42, STEEL, 8)
-        c.rect(26, 40, 37, 63, STEEL, 9)
-        c.rect(29, 36, 34, 40, STEEL, 12)
-        c.limb(16, 63, 27, 38, 9, FLESH, 10)
-        c.limb(48, 63, 38, 54, 9, FLESH, 9)
+            flash(c, 31.5, 16, 7, 5, 3, 2)             # barrel at 31..32
+        c.rect(31, 19, 32, 30, STEEL, 9)                # barrel
+        c.rect(30, 25, 33, 26, STEEL, 6)                # front sight base
+        c.rect(31, 22, 32, 24, STEEL, 11)               # front sight post
+        c.rect(28, 30, 35, 42, STEEL, 6)                # handguard
+        for gy in (33, 36, 39):
+            c.rect(29, gy, 34, gy, STEEL, 10)
+        c.rect(27, 42, 36, 54, STEEL, 8)                # receiver
+        c.rect(30, 39, 33, 43, STEEL, 12)               # carry handle
+        c.rect(29, 54, 34, 60, STEEL, 5)                # magazine
+        arm(c, 20, 63, 24, 43, 13)                      # left forearm to the handguard
+        fist(c, 26, 38, 5, 5, 1)
+        arm(c, 47, 63, 41, 56, 12)                      # right forearm to the grip
+        fist(c, 39, 52, 6, 5, -1)
     return c
 
 
 def all_frames():
-    """List of (canvas, kind) for the 57 frames in frame-id order."""
+    """List of (canvas, kind) for the 50 frames in frame-id order."""
     frames = [(c, "monster") for c in monster_frames()]
     frames += [(item_frame(n), "item") for n in ITEM_FRAMES]
     frames += [(weapon_frame(n), "weapon") for n in WEAPON_FRAMES]
-    assert len(frames) == 57
+    assert len(frames) == 50
     return frames
 
 
@@ -331,5 +364,5 @@ def art_blob():
     for c, _ in all_frames():
         table.append((len(blob), c.w, c.h))
         blob += bytes(c.column_major())
-    assert len(blob) == 196608
+    assert len(blob) == 174080
     return bytes(blob), table

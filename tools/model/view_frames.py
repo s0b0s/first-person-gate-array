@@ -9,9 +9,10 @@
         Frames stored as hex text: every 240 consecutive lines of 640 hex digits are one frame.
         That is the format of the frames the system testbench reads back from its simulated
         SRAM (build/sim/tb_shooter_top*_rtl_frames.txt, saved there by scripts/run_sim.py: the
-        RTL's own output with the art and level loaded from the simulated flash) and of the
-        model's frames in sim/golden/system_trace.txt. Saved as build/preview/<name>_<k>.png
-        (name defaults to the file name).
+        RTL's own output with the level loaded from the simulated flash; the art is copied
+        from it in the BOOT_ART=true run and preloaded from build/art.bin in the
+        BOOT_ART=false run) and of the model's frames in sim/golden/system_trace.txt.
+        Saved as build/preview/<name>_<k>.png (name defaults to the file name).
 
 Colors are the palette's 18-bit colors scaled to 8 bits per channel; on a monitor the game
 dithers them down to 4 bits per channel, so the board shows slight banding, the same content.

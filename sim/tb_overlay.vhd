@@ -11,18 +11,22 @@
 -- Tool versions:  Vivado 2025.1 xsim, VHDL-2008
 -- Description:    Self-checking testbench for overlay against
 --                 tools/model/overlay.py. For each case of
---                 sim/golden/overlay_cases.txt (title, briefing, playing,
---                 message, automap, paused, dead, debug, keys, key markers on
---                 the minimap, the automap and hidden, score, ending)
---                 it loads the tile map and seen bits into 1-clock RAMs, packs
---                 the HUD, key and debug inputs, runs the overlay over base
---                 image B and compares the result with image E (written pixels
---                 in signal img, -1 = not written, cleared through
---                 clear_store). Weapon art comes from a behavioral SRAM port
---                 serving build/art.bin at ART_BASE (random grants, fixed
---                 latency); the pixel port is ready READY_PCT percent of clocks.
---                 Checks per case: image, buffer bit of every write, one
---                 done_o. Prints the clocks per case.
+--                 sim/golden/overlay_cases.txt (title, playing, pickup,
+--                 paused, dead, debug, numbers, score; format in
+--                 tools/model/golden2.py) it packs the 8 HUD fields of
+--                 the H line (flow, health, armor, ammo, weapon, weapon
+--                 frame, bob, debug) and the 4 debug counters of the D
+--                 line, runs the overlay over base image B and compares
+--                 the result with image E (written pixels in signal img,
+--                 -1 = not written and showing the base, cleared through
+--                 clear_store). Weapon art comes from a behavioral SRAM
+--                 port serving build/art.bin at ART_BASE (grants GNT_PCT
+--                 percent of clocks, data 3 clocks later); the pixel port
+--                 is ready READY_PCT percent of clocks; the buffer bit
+--                 alternates per case.
+--                 Checks per case: image, one done_o, busy_o low after it.
+--                 At the end: 8 cases run, buffer bit of every write, no
+--                 SRAM reads outside the art. Prints the clocks per case.
 --                 Paths are relative to the run directory (scripts/run_sim.py).
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
@@ -34,6 +38,7 @@
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type; base
 --                 image in a variable, written pixels in a signal
+-- Revision 1.02 - Eight cases, HUD word of 8 fields, no map or key inputs
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -64,15 +69,7 @@ architecture arch of tb_overlay is
 			start_i: in std_logic;
 			buf_i: in std_logic;
 			hud_i: in std_logic_vector(HUD_BITS - 1 downto 0);
-			player_x_i: in std_logic_vector(POS_BITS - 1 downto 0);
-			player_y_i: in std_logic_vector(POS_BITS - 1 downto 0);
-			angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0);
-			keypos_i: in std_logic_vector(KEYPOS_BITS - 1 downto 0);
 			debug_i: in std_logic_vector(4 * 24 - 1 downto 0);
-			map_addr_o: out std_logic_vector(11 downto 0);
-			map_data_i: in std_logic_vector(23 downto 0);
-			seen_addr_o: out std_logic_vector(11 downto 0);
-			seen_data_i: in std_logic;
 			m_req_o: out std_logic;
 			m_addr_o: out std_logic_vector(18 downto 0);
 			m_gnt_i: in std_logic;
@@ -95,8 +92,6 @@ architecture arch of tb_overlay is
 	type image_t is array (0 to PIXELS - 1) of natural range 0 to 255;
 	type written_t is array (0 to PIXELS - 1) of integer range -1 to 255;
 
-	type tiles_t is array (0 to 4095) of std_logic_vector(23 downto 0);
-	type seen_t is array (0 to 4095) of std_logic;
 	type char_file_t is file of character;
 
 	signal clk: std_logic := '0';
@@ -105,15 +100,7 @@ architecture arch of tb_overlay is
 	signal start: std_logic := '0';
 	signal buf: std_logic := '0';
 	signal hud: std_logic_vector(HUD_BITS - 1 downto 0) := (others => '0');
-	signal player_x, player_y: std_logic_vector(POS_BITS - 1 downto 0) := (others => '0');
-	signal angle: std_logic_vector(ANGLE_BITS - 1 downto 0) := (others => '0');
-	signal keypos: std_logic_vector(KEYPOS_BITS - 1 downto 0) := (others => '0');
 	signal debug: std_logic_vector(4 * 24 - 1 downto 0) := (others => '0');
-	signal tiles: tiles_t := (others => (others => '0'));
-	signal seen: seen_t := (others => '0');
-	signal map_addr, seen_addr: std_logic_vector(11 downto 0);
-	signal map_data: std_logic_vector(23 downto 0) := (others => '0');
-	signal seen_data: std_logic := '0';
 	signal m_req: std_logic;
 	signal m_addr: std_logic_vector(18 downto 0);
 	signal m_gnt: std_logic;
@@ -162,15 +149,7 @@ begin
 			start_i => start,
 			buf_i => buf,
 			hud_i => hud,
-			player_x_i => player_x,
-			player_y_i => player_y,
-			angle_i => angle,
-			keypos_i => keypos,
 			debug_i => debug,
-			map_addr_o => map_addr,
-			map_data_i => map_data,
-			seen_addr_o => seen_addr,
-			seen_data_i => seen_data,
 			m_req_o => m_req,
 			m_addr_o => m_addr,
 			m_gnt_i => m_gnt,
@@ -182,15 +161,6 @@ begin
 			busy_o => busy,
 			done_o => done
 		);
-
-	-- Tile map and seen bits, read one clock after the address
-	process(clk)
-	begin
-		if rising_edge(clk) then
-			map_data <= tiles(to_integer(unsigned(map_addr)));
-			seen_data <= seen(to_integer(unsigned(seen_addr)));
-		end if;
-	end process;
 
 	process
 	begin
@@ -302,19 +272,12 @@ begin
 		file gf: text;
 		variable l: line;
 		variable c: character;
-		variable s6: string(1 to 6);
-		variable s64: string(1 to 64);
 		variable s640: string(1 to 640);
 		variable hv: integer;
-		type hvals_t is array (0 to 19) of integer;
+		type hvals_t is array (0 to 7) of integer;
 		variable h: hvals_t;
 		variable hw: std_logic_vector(HUD_BITS - 1 downto 0);
-		variable kp: std_logic_vector(KEYPOS_BITS - 1 downto 0);
 		variable dv: std_logic_vector(4 * 24 - 1 downto 0);
-		variable nkeys, kind, kx, ky: integer;
-		variable t: tiles_t;
-		variable sn: seen_t;
-		variable px, py, ang: integer;
 		variable cycles: natural;
 		variable mism, want, got: natural;
 		variable base: image_t;
@@ -335,86 +298,21 @@ begin
 			-- H: HUD values in the order of HUD_KEYS (tools/model/golden2.py)
 			readline(gf, l);
 			read(l, c);
-			for i in 0 to 19 loop
+			for i in 0 to 7 loop
 				read(l, hv);
 				h(i) := hv;
 			end loop;
 			hw := (others => '0');
 			hw(HUD_FLOW_HI downto HUD_FLOW_LO) := std_logic_vector(to_unsigned(h(0), 3));
-			hw(HUD_LEVEL_HI downto HUD_LEVEL_LO) := std_logic_vector(to_unsigned(h(1), 2));
-			hw(HUD_HEALTH_HI downto HUD_HEALTH_LO) := std_logic_vector(to_unsigned(h(2), 8));
-			hw(HUD_ARMOR_HI downto HUD_ARMOR_LO) := std_logic_vector(to_unsigned(h(3), 8));
-			hw(HUD_AMMO_HI downto HUD_AMMO_LO) := std_logic_vector(to_unsigned(h(4), 8));
-			hw(HUD_WEAPON_HI downto HUD_WEAPON_LO) := std_logic_vector(to_unsigned(h(5), 2));
-			hw(HUD_KEYS_HI downto HUD_KEYS_LO) := std_logic_vector(to_unsigned(h(6), 2));
-			hw(HUD_WFRAME_HI downto HUD_WFRAME_LO) := std_logic_vector(to_unsigned(h(7), 8));
-			hw(HUD_BOB_HI downto HUD_BOB_LO) := std_logic_vector(to_unsigned(h(8), 3));
-			hw(HUD_MSG_HI downto HUD_MSG_LO) := std_logic_vector(to_unsigned(h(9), 4));
-			hw(HUD_KILLS_HI downto HUD_KILLS_LO) := std_logic_vector(to_unsigned(h(10), 6));
-			hw(HUD_TKILLS_HI downto HUD_TKILLS_LO) := std_logic_vector(to_unsigned(h(11), 6));
-			hw(HUD_ITEMS_HI downto HUD_ITEMS_LO) := std_logic_vector(to_unsigned(h(12), 6));
-			hw(HUD_TITEMS_HI downto HUD_TITEMS_LO) := std_logic_vector(to_unsigned(h(13), 6));
-			hw(HUD_SECRETS_HI downto HUD_SECRETS_LO) := std_logic_vector(to_unsigned(h(14), 4));
-			hw(HUD_TSECRETS_HI downto HUD_TSECRETS_LO) := std_logic_vector(to_unsigned(h(15), 4));
-			hw(HUD_TMIN_HI downto HUD_TMIN_LO) := std_logic_vector(to_unsigned(h(16), 7));
-			hw(HUD_TSEC_HI downto HUD_TSEC_LO) := std_logic_vector(to_unsigned(h(17), 6));
-			if (h(18) /= 0) then
-				hw(HUD_AUTOMAP) := '1';
-			end if;
-			if (h(19) /= 0) then
+			hw(HUD_HEALTH_HI downto HUD_HEALTH_LO) := std_logic_vector(to_unsigned(h(1), 8));
+			hw(HUD_ARMOR_HI downto HUD_ARMOR_LO) := std_logic_vector(to_unsigned(h(2), 8));
+			hw(HUD_AMMO_HI downto HUD_AMMO_LO) := std_logic_vector(to_unsigned(h(3), 8));
+			hw(HUD_WEAPON_HI downto HUD_WEAPON_LO) := std_logic_vector(to_unsigned(h(4), 2));
+			hw(HUD_WFRAME_HI downto HUD_WFRAME_LO) := std_logic_vector(to_unsigned(h(5), 8));
+			hw(HUD_BOB_HI downto HUD_BOB_LO) := std_logic_vector(to_unsigned(h(6), 3));
+			if (h(7) /= 0) then
 				hw(HUD_DEBUG) := '1';
 			end if;
-			-- K player x, y, angle
-			readline(gf, l);
-			read(l, c);
-			read(l, px);
-			read(l, py);
-			read(l, ang);
-			-- M 4096 tile words, 6 hex digits each
-			readline(gf, l);
-			read(l, c);
-			for i in 0 to 4095 loop
-				read(l, c);
-				read(l, s6);
-				hv := 0;
-				for j in 1 to 6 loop
-					hv := hv * 16 + hexval(s6(j));
-				end loop;
-				t(i) := std_logic_vector(to_unsigned(hv, 24));
-			end loop;
-			-- V then 64 rows of seen bits
-			readline(gf, l);
-			for y in 0 to 63 loop
-				readline(gf, l);
-				read(l, s64);
-				for x in 0 to 63 loop
-					if (s64(x + 1) = '1') then
-						sn(y * 64 + x) := '1';
-					else
-						sn(y * 64 + x) := '0';
-					end if;
-				end loop;
-			end loop;
-			-- A keys on the floor: kind (5 blue, 6 red; actors.I_KEY1, I_KEY2), tile x, tile y
-			readline(gf, l);
-			read(l, c);
-			read(l, nkeys);
-			kp := (others => '0');
-			for i in 1 to nkeys loop
-				read(l, kind);
-				read(l, kx);
-				read(l, ky);
-				-- Each key field: present bit, then tile x (6 bits), then tile y (6 bits)
-				if (kind = 5) then
-					kp(KEYPOS_BLUE) := '1';
-					kp(KEYPOS_BLUE + 6 downto KEYPOS_BLUE + 1) := std_logic_vector(to_unsigned(kx, 6));
-					kp(KEYPOS_BLUE + 12 downto KEYPOS_BLUE + 7) := std_logic_vector(to_unsigned(ky, 6));
-				else
-					kp(KEYPOS_RED) := '1';
-					kp(KEYPOS_RED + 6 downto KEYPOS_RED + 1) := std_logic_vector(to_unsigned(kx, 6));
-					kp(KEYPOS_RED + 12 downto KEYPOS_RED + 7) := std_logic_vector(to_unsigned(ky, 6));
-				end if;
-			end loop;
 			-- D 4 debug counters
 			readline(gf, l);
 			read(l, c);
@@ -427,13 +325,7 @@ begin
 			read_image(gf, base);
 
 			hud <= hw;
-			player_x <= std_logic_vector(to_unsigned(px, POS_BITS));
-			player_y <= std_logic_vector(to_unsigned(py, POS_BITS));
-			angle <= std_logic_vector(to_unsigned(ang, ANGLE_BITS));
-			keypos <= kp;
 			debug <= dv;
-			tiles <= t;
-			seen <= sn;
 			if ((k mod 2) = 1) then
 				buf <= '1';
 			else
@@ -489,7 +381,7 @@ begin
 				integer'image(mism) & " pixels differ");
 			k := k + 1;
 		end loop;
-		check(k = 14, integer'image(k) & " cases run", checks, errors);
+		check(k = 8, integer'image(k) & " cases run", checks, errors);
 		file_close(gf);
 		check(bad_buf = 0, "buffer bit of pixel writes", checks, errors);
 		check(bad_addr = 0, "SRAM reads outside the art", checks, errors);

@@ -6,8 +6,8 @@ Palette: 256 entries of 18-bit color (6 bits per channel).
     255       (brightest of ramp 15) is reserved as the sprite transparent index
 
 Light table: LIGHT[level][index], level 0 (darkest) .. 15 (identity). Lower levels scale the
-color by (level + 1) / 16 and pick the closest-brightness shade of the same ramp, so hues
-hold as walls fade (DOOM's COLORMAP idea). Basic colors 0..15 pick the closest color in the
+color by (level + 1) / 16 and pick the nearest color (least squared RGB distance, the lower
+index on a tie) among the 16 shades of the same ramp, so hues hold as walls fade (a colormap). Basic colors 0..15 pick the closest color in the
 whole palette.
 """
 
@@ -55,11 +55,6 @@ def palette():
             pal.append(tuple(int(round(a + (b - a) * t)) for a, b in zip(lo, hi)))
     assert len(pal) == 256
     return pal
-
-
-def brightness(c):
-    r, g, b = c
-    return 0.30 * r + 0.59 * g + 0.11 * b
 
 
 def light_table(pal):

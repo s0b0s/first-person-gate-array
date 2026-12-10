@@ -168,7 +168,7 @@ begin
 			time'image((t1 - t0) / 100), checks, errors);
 
 		-- clk_sram_rd: same period, edge about 1.04 ns after clk_sys. Single edges
-		-- wander by tens of ps (MMCM model rounding), so average over 100 cycles.
+		-- wander by tens of ps (MMCM model rounding): the lag check allows for it.
 		wait until rising_edge(clk_sys);
 		t0 := now;
 		wait until rising_edge(clk_rd);

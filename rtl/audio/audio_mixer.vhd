@@ -13,9 +13,9 @@
 --                 mixed bit-exactly like Mixer in tools/model/audio.py.
 --
 --                 Timing: each sample_req_i (one per 2048 clocks) computes
---                 the next pair: 10 clocks per waiting command, 7 per
+--                 the next pair: 10 clocks per waiting command, 6 per
 --                 playing voice, 2 per free one, 10 for music and output
---                 (at most about 250 clocks). Commands taken before the
+--                 (at most about 220 clocks). Commands taken before the
 --                 sample_req_i cycle are applied in order first (the
 --                 model's command() before sample()); one taken in that
 --                 cycle waits for the next. A new music_i restarts that
@@ -45,8 +45,10 @@
 --
 --                 Start-up (first enable_i = '1'): read the directory at
 --                 0x220000, keep address and length of items 16..33
---                 (sounds 0..17) and 40..42 (music 1..3), load the 21
---                 heads; until then output is 0 and commands are dropped.
+--                 (sounds 0..17) and 40..42 (music tracks 1..3; the game
+--                 has one, item 40; an absent item keeps length 0 and is
+--                 skipped), load the heads; until then output is 0 and
+--                 commands are dropped.
 --                 enable_i = '0' later silences all and stops refills.
 --
 --                 Clock domain: clk_i (system, 100 MHz).

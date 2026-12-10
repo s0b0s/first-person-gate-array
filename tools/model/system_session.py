@@ -1,8 +1,8 @@
 """Short scripted session for the system testbench (sim/tb_shooter_top.vhd).
 
-The whole design runs from the 12 MHz oscillator, so each frame costs 16.7 ms of simulated
+The whole design runs from the 12 MHz oscillator, so each frame costs 16.8 ms of simulated
 time and the 1500-frame autopilot session is far too long. This one reaches gameplay on
-frame 2, then moves, turns, runs, fires (hitscan and sounds) and opens the automap.
+frame 1, then moves, turns, runs, fires (hitscan and sounds) and pauses.
 
 write_system_trace(path, assets) writes, per frame k:
     F k <snapshot, 10 hex digits>        the input (played via the replay unit)
@@ -18,17 +18,17 @@ S = G.Snapshot
 # One snapshot per frame
 SESSION = [
     S(),                                # 0 title
-    S(use=True),                        # 1 -> briefing
-    S(use=True),                        # 2 -> level 1 loads, playing
+    S(use=True),                        # 1 -> level 1 loads, playing
+    S(),                                # 2 stand
     S(move=1),                          # 3 walk forward
     S(move=1, turn=40),                 # 4 walk and turn
     S(fire=True),                       # 5 shoot (fire edge): hitscan, sound
     S(move=1, strafe=1),                # 6 walk and strafe
     S(move=1, turn=-60, run=True),      # 7 run and turn back
     S(fire=True),                       # 8 shoot again
-    S(automap=True),                    # 9 automap on
-    S(move=1),                          # 10 walk with the automap
-    S(automap=True, turn=20),           # 11 automap off
+    S(menu=True),                       # 9 pause
+    S(move=1),                          # 10 paused: the player stays put
+    S(menu=True, turn=20),              # 11 resume
 ]
 
 

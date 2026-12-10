@@ -39,6 +39,8 @@
 --                 texels other than 255 go through the light table into a
 --                 16-word output FIFO. Reads issue only while in flight +
 --                 pipeline + output FIFO < 12, so no FIFO overflows.
+--                 Light: 15 for a bright entry (SPR_BRIGHT, fireballs),
+--                 else max(0, tile light - min(15, depth >> 18)).
 --                 Spans (actor index, x0, x1, z) of target sprites go into
 --                 the bank the game is not reading; banks swap at frame end.
 --                 One shared signed 32 x 25 multiplier (4 clocks per
@@ -55,6 +57,7 @@
 -- Revision 1.00 - First working version
 -- Revision 2.00 - Sprite floor height, clip windows
 -- Revision 2.01 - Plain signals instead of records; one-process state machine
+-- Revision 2.02 - Unused rx register removed; light rule described
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -202,7 +205,7 @@ architecture arch of sprite_engine is
 	signal best: unsigned(5 downto 0) := (others => '0');
 	signal found: std_logic := '0';
 	signal sel: unsigned(4 downto 0) := (others => '0');
-	signal rx, ry: signed(23 downto 0) := (others => '0');
+	signal ry: signed(23 downto 0) := (others => '0'); -- rel_y kept for the second product
 	signal pa: signed(56 downto 0) := (others => '0'); -- First product of a sum of two
 	signal mul_a: signed(31 downto 0) := (others => '0');
 	signal mul_b: signed(24 downto 0) := (others => '0');
@@ -384,7 +387,6 @@ begin
 			best <= (others => '0');
 			found <= '0';
 			sel <= (others => '0');
-			rx <= (others => '0');
 			ry <= (others => '0');
 			pa <= (others => '0');
 			mul_a <= (others => '0');
@@ -475,7 +477,6 @@ begin
 					sprite_state <= SPRITE_P1_REL;
 
 				when SPRITE_P1_REL =>
-					rx <= rel_x;
 					ry <= rel_y;
 					mul_a <= resize(rel_x, 32);
 					mul_b <= resize(cs, 25);
@@ -530,7 +531,6 @@ begin
 					sprite_state <= SPRITE_P2_REL;
 
 				when SPRITE_P2_REL =>
-					rx <= rel_x;
 					ry <= rel_y;
 					idx <= unsigned(spr_data_i(SPR_IDX_HI downto SPR_IDX_LO));
 					target <= spr_data_i(SPR_TARGET);

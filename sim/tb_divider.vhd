@@ -11,10 +11,13 @@
 -- Tool versions:  Vivado 2025.1 xsim, VHDL-2008
 -- Description:    Self-checking testbench for divider (33 / 24 bits,
 --                 24-bit saturating quotient) against sim/golden/divider.txt
---                 (tools/model/build_assets.py): the renderer poses'
---                 deltaDist, lineHeight and rowDist divisions plus divide
---                 by 0 and 1 and saturation edges. Also checks latency
---                 (done_o NUM_BITS + 1 clocks after start_i) and busy_o.
+--                 (tools/model/build_assets.py, one "n d q" line per
+--                 vector): the level 1 renderer poses' deltaDist (2^32 /
+--                 ray direction) and lineHeight (N_LH / distance)
+--                 divisions plus divide by 0 and 1 and saturation edges.
+--                 Each quotient must come with done_o exactly 34 clocks
+--                 (NUM_BITS + 1) after start_i; the file must hold more
+--                 than 1000 vectors.
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
 --                 std.textio, tb_pkg, divider
@@ -23,6 +26,7 @@
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type
+-- Revision 1.02 - Header matches the vectors and the latency check
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------

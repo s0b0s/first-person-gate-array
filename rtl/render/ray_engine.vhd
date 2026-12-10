@@ -20,45 +20,48 @@
 --                 bits, sin/cos/plane/ray Q2.16 signed, deltaDist Q8.16
 --                 (24 bits, saturated), sideDist and distances Q16.16 (32
 --                 bits), lineHeight Q12.8, rows Q.8, heights in units (64
---                 per tile), eye 0..127. Every model "x >> n" is a bit
---                 slice of the full product (floor, like Python).
+--                 per tile; floor floor_h * 8, ceiling 64 - ceil_h * 8),
+--                 eye 0..127. Every model "x >> n" is a bit slice of the
+--                 full product (floor, like Python).
 --
 --                 One FSM:
 --                   RAY_F*  per frame: sin, cos, plane; camera tile (and
 --                           its ramp neighbor) gives starting light, F, C
 --                   RAY_C*  per column: ray, deltaDist (two dividers),
 --                           sideDist
---                   DDA     3 clocks per cell; ties step in y. Leaving a
---                           ramp runs its 7 sub-edges (RAY_RK) at
---                           (sd - dd) + ((k * dd) >> 3). An open tile with
---                           other heights is an edge (ramps read their
---                           neighbor, RAY_RN*); a wall, closed door or the
---                           128th cell ends the column.
+--                   DDA     4 clocks per open cell; ties step in y. Leaving a
+--                           ramp (special 7) runs its 7 sub-edges (RAY_RK)
+--                           at (sd - dd) + ((k * dd) >> 3). An open tile
+--                           with other heights is an edge (ramps read their
+--                           neighbor, RAY_RN*); a wall, a door (special 1
+--                           or 2) hit past its open part, or the 128th
+--                           cell ends the column.
 --                 Event (edge or wall, RAY_E* then RAY_X*):
 --                   E0..E3  lineHeight = N_LH / d; shared multiplier gives
 --                           texture column and tex_step meanwhile
 --                   E4, E5  row(h) = ((30720 + ((lh * (eye - h)) >> 6))
---                           + 127) >> 8 for F, C, Fn, Cn, four small
---                           multipliers in parallel
+--                           + 127) >> 8 for F, C, Fn, Cn, plus the Q.8 row
+--                           of height 64; five small multipliers in
+--                           parallel
 --                   E6..E8  window rules, one per clock: floor, ceiling,
 --                           riser and upper wall (edge) or wall (final);
 --                           clip entry (z, top, bottom), closed = (z, 1, 0),
 --                           at most 16 per column (the last is rewritten)
 --                   X*      up to four spans in model order; textured v0 =
 --                           ((y0 * 256 + 128 - top) * tex_step) >> 8, top
---                           the Q.8 row of C (wall, upper wall) or Fn
---                           (riser): each starts its texture at its top
---                 About 60 clocks per edge (divide 34), 3 per cell; under
---                 200,000 clocks for the golden frames.
+--                           the Q.8 row of height 64: walls, risers and
+--                           upper walls share one texture anchor
+--                 About 60 clocks per edge (divide 34), 4 per open cell; under
+--                 56,000 clocks for the golden frames (tb_ray_engine).
 --
---                 Light: tile light = clamp(light + lmod(type), 0, 15),
---                 lmod from fx_i; span light = clamp(light - min(15,
---                 d >> 18) - side).
+--                 Light: span light = clamp(light - min(15, d >> 18) -
+--                 side, 0, 15), light from the tile in front of the edge.
+--                 Risers and upper walls use texture RISER_TEX, a wall its
+--                 tile's texture.
 --                 Interfaces: frame inputs stable start_i to done_o; map
 --                 read 1-clock latency; descriptors valid/ready (unused
 --                 fields 0, DESC_LAST ends a column); clip and count
---                 writes; z-buffer write after each column's last span;
---                 seen bit per entered cell.
+--                 writes; z-buffer write after each column's last span.
 --                 Clock domain: clk_i (system).
 --
 -- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std, render_pkg,
@@ -78,6 +81,8 @@
 -- Revision 2.20 - Plain signals instead of records; one-process state machine
 -- Revision 2.30 - Every ceiling is its floor + 64 - ceil_h * 8 (on ramp steps
 --                 too); textured spans start their texture at their own top
+-- Revision 2.40 - One level: no light effects (fx_i) or seen bits; ceiling
+--                 64 - ceil_h * 8; textures anchored at height 64
 -- Additional Comments:
 --                 The map border must be solid (level tool enforces it),
 --                 which keeps distances below 2^24 and tex_step inside its
@@ -99,7 +104,6 @@ entity ray_engine is
 		angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0); -- View angle
 		eye_i: in std_logic_vector(EYE_BITS - 1 downto 0); -- Eye height 0..127
 		doors_i: in std_logic_vector(DOORS_BITS - 1 downto 0); -- Door table
-		fx_i: in std_logic_vector(FX_BITS - 1 downto 0); -- Effects: light offset per light type
 		map_addr_o: out std_logic_vector(11 downto 0); -- Tile index y * 64 + x
 		map_data_i: in std_logic_vector(23 downto 0); -- Tile word, 1 clock later
 		desc_valid_o: out std_logic; -- Span descriptor present
@@ -114,8 +118,6 @@ entity ray_engine is
 		ccount_we_o: out std_logic; -- Clip entry count write
 		ccount_addr_o: out std_logic_vector(8 downto 0); -- Column
 		ccount_data_o: out std_logic_vector(4 downto 0); -- Entries 0..16
-		seen_we_o: out std_logic; -- Write a '1' to the minimap seen bit of ...
-		seen_addr_o: out std_logic_vector(11 downto 0); -- ... this cell (y * 64 + x)
 		busy_o: out std_logic; -- Frame in progress
 		done_o: out std_logic -- Pulse: last column finished
 	);
@@ -257,9 +259,7 @@ architecture arch of ray_engine is
 	signal rc: row_t := (others => '0');
 	signal rt: row_t := (others => '0');
 	signal rb: row_t := (others => '0');
-	signal top_c: signed(27 downto 0) := (others => '0'); -- Q.8 row of C (wall and upper wall texture top)
-	signal top_fn: signed(27 downto 0) := (others => '0'); -- Q.8 row of Fn (riser texture top)
-	signal top_sel: signed(27 downto 0); -- Texture top of the span in this slot
+	signal top_f: signed(27 downto 0) := (others => '0'); -- Q.8 row of height 64 (texture anchor)
 	signal wtop: row_t := (others => '0'); -- Open window
 	signal wbot: row_t := (others => '0');
 	signal sv: std_logic_vector(3 downto 0) := (others => '0'); -- Spans: 0 floor, 1 ceiling, 2 riser
@@ -275,8 +275,6 @@ architecture arch of ray_engine is
 	signal clip_we: std_logic := '0';
 	signal clip_addr: unsigned(12 downto 0) := (others => '0');
 	signal clip_data: std_logic_vector(CLIP_BITS - 1 downto 0) := (others => '0');
-	signal seen_we: std_logic := '0';
-	signal seen_addr: std_logic_vector(11 downto 0) := (others => '0');
 	signal desc: std_logic_vector(DESC_BITS - 1 downto 0) := (others => '0');
 	signal desc_valid: std_logic := '0';
 	signal mul_a: signed(32 downto 0) := (others => '0'); -- Multiplier operands
@@ -294,7 +292,7 @@ architecture arch of ray_engine is
 
 	-- Row products lh * (eye - h), registered (RAY_E4 -> RAY_E5)
 	signal lh_s: signed(20 downto 0);
-	signal prod_f, prod_c, prod_fn, prod_cn: signed(28 downto 0) := (others => '0');
+	signal prod_f, prod_c, prod_fn, prod_cn, prod_64: signed(28 downto 0) := (others => '0');
 
 	-- ROMs (registered outputs)
 	signal sin_addr: unsigned(9 downto 0);
@@ -326,11 +324,9 @@ architecture arch of ray_engine is
 	signal rn_dir: std_logic_vector(1 downto 0);
 
 	-- Fields of ntile (the tile just entered; the camera tile in RAY_F2)
-	signal nt_lmod: signed(4 downto 0); -- Light offset of its light type
-	signal nt_lsum: signed(6 downto 0); -- Its light + offset
-	signal nt_light: unsigned(3 downto 0); -- ... clamped to 0..15
+	signal nt_light: unsigned(3 downto 0); -- Its light 0..15
 	signal nt_floor: unsigned(6 downto 0); -- floor_h * 8 units
-	signal nt_head: unsigned(6 downto 0); -- Headroom 64 - ceil_h * 8 units (ceiling = floor + nt_head)
+	signal nt_ceil: unsigned(6 downto 0); -- 64 - ceil_h * 8 units
 	signal nt_ramp: std_logic; -- Special 7: a ramp
 	signal nb_diff: signed(3 downto 0); -- Ramp rise per step: neighbor floor_h - own floor_h
 
@@ -461,7 +457,7 @@ begin
 	end process;
 
 	------------------------------------------------------------------
-	-- Row products lh * (eye - h) for F, C, Fn and Cn: four 21 x 9
+	-- Row products lh * (eye - h) for F, C, Fn, Cn and 64: five 21 x 9
 	-- multipliers, so all rows take one clock
 	------------------------------------------------------------------
 	lh_s <= signed('0' & lh);
@@ -473,6 +469,7 @@ begin
 			prod_c <= resize(lh_s * (eye - signed(resize(cur_c, 9))), 29);
 			prod_fn <= resize(lh_s * (eye - signed(resize(ev_fn, 9))), 29);
 			prod_cn <= resize(lh_s * (eye - signed(resize(ev_cn, 9))), 29);
+			prod_64 <= resize(lh_s * (eye - to_signed(64, 9)), 29);
 		end if;
 	end process;
 
@@ -529,19 +526,9 @@ begin
 	------------------------------------------------------------------
 	-- Fields of ntile
 	------------------------------------------------------------------
-	-- clamp(light + lmod(type), 0, 15); lmod signed 5-bit at fx(5k + 4 .. 5k),
-	-- light type k = t(13:12)
-	with ntile(13 downto 12) select
-		nt_lmod <= signed(fx_i(4 downto 0)) when "00",
-			signed(fx_i(9 downto 5)) when "01",
-			signed(fx_i(14 downto 10)) when "10",
-			signed(fx_i(19 downto 15)) when others;
-	nt_lsum <= signed(resize(unsigned(ntile(11 downto 8)), 7)) + resize(nt_lmod, 7);
-	nt_light <= to_unsigned(0, 4) when (nt_lsum < 0) else
-		to_unsigned(15, 4) when (nt_lsum > 15) else
-		unsigned(nt_lsum(3 downto 0));
+	nt_light <= unsigned(ntile(11 downto 8));
 	nt_floor <= resize(unsigned(ntile(19 downto 17)) & "000", 7);
-	nt_head <= to_unsigned(64, 7) - (unsigned(ntile(22 downto 20)) & "000");
+	nt_ceil <= to_unsigned(64, 7) - (unsigned(ntile(22 downto 20)) & "000");
 	nt_ramp <= '1' when (ntile(16 downto 14) = "111") else '0';
 	-- With the neighbor tile on map_data_i (RAY_F2, RAY_RN1); one level = 8 units
 	-- over 8 steps
@@ -625,9 +612,7 @@ begin
 	-- Span output: v0 offset and span light clamp(light - min(15, d >> 18) - side)
 	span_y0 <= sy0(to_integer(slot));
 	span_y1 <= sy1(to_integer(slot));
-	-- A riser (slot 2 of an edge) starts its texture at Fn, a wall or upper wall at C
-	top_sel <= top_fn when ((slot = 2) and (ev_final = '0')) else top_c;
-	v0_off <= to_signed(span_y0 * 256 + 128, 28) - top_sel;
+	v0_off <= to_signed(span_y0 * 256 + 128, 28) - top_f;
 	dist_light <= to_unsigned(15, 4) when (ev_d(31 downto 22) /= 0) else ev_d(21 downto 18);
 	light_diff <= signed(resize(light, 6)) - signed(resize(dist_light, 6)) when (ev_side = '0') else
 		signed(resize(light, 6)) - signed(resize(dist_light, 6)) - 1;
@@ -737,8 +722,7 @@ begin
 			rc <= (others => '0');
 			rt <= (others => '0');
 			rb <= (others => '0');
-			top_c <= (others => '0');
-			top_fn <= (others => '0');
+			top_f <= (others => '0');
 			wtop <= (others => '0');
 			wbot <= (others => '0');
 			sv <= (others => '0');
@@ -754,8 +738,6 @@ begin
 			clip_we <= '0';
 			clip_addr <= (others => '0');
 			clip_data <= (others => '0');
-			seen_we <= '0';
-			seen_addr <= (others => '0');
 			desc <= (others => '0');
 			desc_valid <= '0';
 			mul_a <= (others => '0');
@@ -771,7 +753,6 @@ begin
 			lh_go <= '0';
 			done <= '0';
 			clip_we <= '0';
-			seen_we <= '0';
 
 			case ray_state is
 				when RAY_IDLE =>
@@ -795,6 +776,7 @@ begin
 					-- ntile holds the camera tile, map_data_i the tile its ramp rises to
 					cs <= sin_data;
 					c_light <= nt_light;
+					c_c <= nt_ceil;
 					if (nt_ramp = '1') then
 						-- A ramp's ceil_tex is its direction: bit 7 the axis (0 x, 1 y), bit 6 set = toward -
 						c_ramp <= '1';
@@ -803,18 +785,14 @@ begin
 						c_base <= nt_floor;
 						c_diff <= nb_diff;
 						-- The step under the camera: the eighth of the tile it stands in
-						-- (ceiling = step + headroom: ramps keep the full 64)
 						if (ntile(7) = '0') then
 							c_f <= step_height(nt_floor, nb_diff, not ntile(6), pos_x(15 downto 13));
-							c_c <= step_height(nt_floor, nb_diff, not ntile(6), pos_x(15 downto 13)) + nt_head;
 						else
 							c_f <= step_height(nt_floor, nb_diff, not ntile(6), pos_y(15 downto 13));
-							c_c <= step_height(nt_floor, nb_diff, not ntile(6), pos_y(15 downto 13)) + nt_head;
 						end if;
 					else
 						c_ramp <= '0';
 						c_f <= nt_floor;
-						c_c <= nt_floor + nt_head;
 					end if;
 					mul_a <= resize(-sn, 33);
 					mul_b <= to_signed(PLANE_Q, 25);
@@ -906,9 +884,6 @@ begin
 						wtop <= to_signed(0, 16);
 						wbot <= to_signed(SCREEN_H - 1, 16);
 						nclip <= (others => '0');
-						-- The camera cell is the first seen cell
-						seen_we <= '1';
-						seen_addr <= std_logic_vector(pos_y(21 downto 16) & pos_x(21 downto 16));
 						ray_state <= RAY_STEP;
 					end if;
 
@@ -980,16 +955,14 @@ begin
 						end if;
 					else
 						-- Floor behind the sub-edge: step k (moving +) or 7 - k
-						-- and its ceiling, the full headroom of 64 above it
 						if (mv = '1') then
 							ev_fn <= step_height(base, diff, rpos, k);
-							ev_cn <= step_height(base, diff, rpos, k) + to_unsigned(64, 7);
 						else
 							ev_fn <= step_height(base, diff, rpos, 7 - k);
-							ev_cn <= step_height(base, diff, rpos, 7 - k) + to_unsigned(64, 7);
 						end if;
 						ev_d <= clamp_d(unsigned(rk_d(31 downto 0)));
 						ev_side <= axis;
+						ev_cn <= cur_c;
 						ev_tex <= std_logic_vector(to_unsigned(RISER_TEX, 4));
 						ev_given <= '0';
 						ev_final <= '0';
@@ -999,21 +972,19 @@ begin
 
 				when RAY_TILE =>
 					steps <= steps + 1;
-					seen_we <= '1';
-					seen_addr <= std_logic_vector(my & mx);
 					ev_d <= clamp_d(dnext);
 					ev_side <= side;
 					ev_tex <= ntile(3 downto 0);
 					ev_given <= '0';
 					ev_ramp <= '0';
-					-- A textured tile is solid unless it is a door (special 1..3) on the axis just crossed (bit 23)
+					-- A textured tile is solid unless it is a door (special 1 or 2) on the axis just crossed (bit 23)
 					if ((steps + 1 >= MAX_STEPS) or ((ntile(3 downto 0) /= "0000") and
-						not ((ntile(16 downto 14) /= "000") and (ntile(16) = '0') and (ntile(23) = side)))) then
+						not (((ntile(16 downto 14) = "001") or (ntile(16 downto 14) = "010")) and (ntile(23) = side)))) then
 						-- Solid wall (or the DDA gave up)
 						ev_final <= '1';
 						ray_state <= RAY_E0;
 					elsif (ntile(3 downto 0) /= "0000") then
-						-- Specials 1, 2, 3 on their axis: multiply door distance * ray
+						-- Specials 1 and 2 on their axis: multiply door distance * ray
 						dmid <= door_mid;
 						mul_a <= signed(resize(door_mid, 33));
 						if (side = '0') then
@@ -1028,7 +999,7 @@ begin
 					else
 						n_ramp <= '0';
 						n_f <= nt_floor;
-						n_c <= nt_floor + nt_head;
+						n_c <= nt_ceil;
 						ray_state <= RAY_OPEN;
 					end if;
 
@@ -1046,7 +1017,7 @@ begin
 							-- Through the open part: the door cell is an open tile
 							n_ramp <= '0';
 							n_f <= nt_floor;
-							n_c <= nt_floor + nt_head;
+							n_c <= nt_ceil;
 							ray_state <= RAY_OPEN;
 						end if;
 					end if;
@@ -1061,14 +1032,13 @@ begin
 					n_pos <= not ntile(6);
 					n_base <= nt_floor;
 					n_diff <= nb_diff;
+					n_c <= nt_ceil;
 					if (ntile(7) = side) then
 						-- Entered across the ramp axis: the step at that face
 						if (((ntile(7) = '0') and (rx >= 0)) or ((ntile(7) = '1') and (ry >= 0))) then
 							n_f <= step_height(nt_floor, nb_diff, not ntile(6), to_unsigned(0, 3));
-							n_c <= step_height(nt_floor, nb_diff, not ntile(6), to_unsigned(0, 3)) + to_unsigned(64, 7);
 						else
 							n_f <= step_height(nt_floor, nb_diff, not ntile(6), to_unsigned(7, 3));
-							n_c <= step_height(nt_floor, nb_diff, not ntile(6), to_unsigned(7, 3)) + to_unsigned(64, 7);
 						end if;
 						ray_state <= RAY_OPEN;
 					else
@@ -1087,10 +1057,8 @@ begin
 					if (mul_v = '1') then
 						if (n_axis = '0') then
 							n_f <= step_height(n_base, n_diff, n_pos, along_x(15 downto 13));
-							n_c <= step_height(n_base, n_diff, n_pos, along_x(15 downto 13)) + to_unsigned(64, 7);
 						else
 							n_f <= step_height(n_base, n_diff, n_pos, along_y(15 downto 13));
-							n_c <= step_height(n_base, n_diff, n_pos, along_y(15 downto 13)) + to_unsigned(64, 7);
 						end if;
 						ray_state <= RAY_OPEN;
 					end if;
@@ -1170,12 +1138,9 @@ begin
 					rc <= row_of(prod_c);
 					rt <= row_of(prod_fn);
 					rb <= row_of(prod_cn);
-					top_c <= resize(to_signed(HORIZON * 256, 29) + shift_right(prod_c, 6), 28);
-					top_fn <= resize(to_signed(HORIZON * 256, 29) + shift_right(prod_fn, 6), 28);
-					-- 7-bit unsigned differences (exact for every drawn span, 0..127; a signed
-					-- resize to 7 bits would keep only 6 magnitude bits)
-					e_floor <= unsigned(eye_i) - cur_f;
-					e_ceil <= cur_c - unsigned(eye_i);
+					top_f <= resize(to_signed(HORIZON * 256, 29) + shift_right(prod_64, 6), 28);
+					e_floor <= unsigned(resize(eye - signed(resize(cur_f, 9)), 7));
+					e_ceil <= unsigned(resize(signed(resize(cur_c, 9)) - eye, 7));
 					ray_state <= RAY_E6;
 
 				when RAY_E6 =>
@@ -1303,9 +1268,8 @@ begin
 					if (closed = '1') then
 						ray_state <= RAY_COLEND;
 					elsif (ev_ramp = '1') then
-						-- Next sub-edge of the ramp, from the new step's floor and ceiling
+						-- Next sub-edge of the ramp, from the new step's floor
 						cur_f <= ev_fn;
-						cur_c <= ev_cn;
 						if (k = 7) then
 							ray_state <= RAY_TILE;
 						else
@@ -1361,8 +1325,6 @@ begin
 	clip_we_o <= clip_we;
 	clip_addr_o <= std_logic_vector(clip_addr);
 	clip_data_o <= clip_data;
-	seen_we_o <= seen_we;
-	seen_addr_o <= seen_addr;
 	busy_o <= '0' when (ray_state = RAY_IDLE) else '1';
 	done_o <= done;
 end arch;

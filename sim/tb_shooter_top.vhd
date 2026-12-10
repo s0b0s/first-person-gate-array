@@ -10,39 +10,56 @@
 -- Target Devices: Simulation only (Vivado xsim)
 -- Tool versions:  Vivado 2025.1 xsim, VHDL-2008
 -- Description:    System testbench for the full game from the 12 MHz
---                 oscillator (real MMCM model): boot art copy, level load,
---                 game core, renderer, SRAM, audio mixer and I2S, with SRAM,
---                 SPI flash (build/gamedata.bin at 0x220000), PS/2, VGA and
---                 I2S models.
---                 Input: the session of tools/model/system_session.py
---                 (sim/golden/system_trace.txt), preloaded into the SRAM
---                 replay area and played back (REPLAY_INIT = 2), as the board
---                 does for a recorded session.
+--                 oscillator (real MMCM model) with PWR_SENSE high: boot
+--                 art copy, level 1 load, game core, renderer, display,
+--                 replay unit, audio mixer and I2S. Models around it: SRAM
+--                 (3.5 ns board delay), SPI flash (build/gamedata.bin at
+--                 0x220000), idle PS/2 keyboard and mouse on 10 kohm
+--                 pull-ups, VGA monitor and I2S receiver.
+--                 Input: the 12-frame session of
+--                 tools/model/system_session.py (title, level 1 load,
+--                 walking, turning, running, two shots, pause, resume).
+--                 sim/golden/system_trace.txt holds per frame
+--                 "F k snapshot", "G k flow crc sounds tint", "E" and 240
+--                 lines of 640 hex digits. The snapshots are preloaded
+--                 into the SRAM replay area (5 bytes per frame, four zero
+--                 snapshots after them) and played back (REPLAY_INIT = 2),
+--                 as the board does for a recorded session.
 --                 Checks:
---                 - art copy and level 1 load succeed (status)
---                 - per frame k: CRC at render start, sound command count and
---                   tint equal the model's, as does the replay CRC log
---                   (CRC_BASE + 4 k); once swapped, the front buffer equals
---                   the model's frame
---                 - non-zero I2S audio once music plays, no ring underflows
---                 - no SRAM, flash or VGA timing errors
---                 Prints the first frame chain events for diagnosis; stops at
---                 the first frame that never swaps. About 0.3 s simulated
---                 (64 ms art copy, then 16.7 ms per frame). BOOT_ART = false
---                 preloads build/art.bin instead of the copy; CHECK_FRAMES
---                 sets the frames checked. The two variants together cover
---                 the boot path and the whole session.
+--                 - art ready (status 01) and level 1 loaded by frame 2
+--                 - per frame k: state CRC at render start, the number of
+--                   sound commands the mixer takes and the tint equal the
+--                   model's; once swapped, the front buffer equals the
+--                   model's frame
+--                 - the replay unit's CRC log (CRC_BASE + 4 k) equals the
+--                   CRCs seen at render start
+--                 - audio on the I2S pins (over 100 non-zero samples), no
+--                   ring underflows, no I2S format errors
+--                 - no VGA timing, SRAM timing or flash protocol errors
+--                 Each checked frame goes to FRAMES_FILE in the golden's
+--                 format (tools/model/view_frames.py makes PNGs). Prints
+--                 the first frame chain events, render clocks per frame
+--                 and late frames; stops at the first frame that never
+--                 swaps. Each frame takes 16.8 ms of simulated time, after
+--                 the boot copy of the 174,080 art bytes from flash.
+--                 BOOT_ART = false preloads build/art.bin into the SRAM
+--                 instead of the copy; CHECK_FRAMES sets the frames
+--                 checked (1 to 12). The two variants together cover the
+--                 boot path and the whole session.
 --                 RUN_VARIANTS: BOOT_ART=true,CHECK_FRAMES=3 BOOT_ART=false,CHECK_FRAMES=12
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
---                 std.textio, tb_pkg, shooter_top and everything under it,
---                 all models
+--                 std.textio, tb_pkg, hw_pkg, game_pkg, shooter_top and
+--                 everything under it, sram_model, sram_model_pkg,
+--                 spi_flash_model, spi_flash_model_pkg, ps2_device_model,
+--                 vga_monitor, i2s_receiver_model
 --
 -- Revision:
 -- Revision 0.01 - File Created
 -- Revision 1.00 - First working version
 -- Revision 1.01 - Procedure-based checks instead of a protected type
 -- Revision 1.02 - Checked frames written to FRAMES_FILE (view_frames.py)
+-- Revision 1.03 - Art status check covers the preloaded art variant
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -191,6 +208,7 @@ architecture arch of tb_shooter_top is
 			errors_o: out natural
 		);
 	end component;
+
 	component i2s_receiver_model is
 		generic(
 			ASSUME_START: boolean := true
@@ -564,7 +582,8 @@ begin
 			n := n + 1;
 		end loop;
 		file_close(gd);
-		check(n > 1_000_000, "game data image read: " & integer'image(n) & " bytes", checks, errors);
+		-- The sprite art alone is 174,080 bytes
+		check(n > 174_080, "game data image read: " & integer'image(n) & " bytes", checks, errors);
 
 		-- The session's snapshots go to the replay area, 5 bytes per frame,
 		-- little endian; four zero snapshots after them (the replay unit
@@ -604,7 +623,8 @@ begin
 
 		-- Boot: the art copy, then level 1 when the session asks for it
 		wait until (art_status /= "00") for 120 ms;
-		check(art_status = "01", "art copied from flash, status " & to_hex(art_status), checks, errors);
+		check(art_status = "01", "art ready (copied from flash, or preloaded if BOOT_ART is false), status " &
+			to_hex(art_status), checks, errors);
 		tb_print("art copy done at " & time'image(now));
 
 		-- Frame by frame: once frame k is on the front buffer, compare it

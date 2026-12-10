@@ -3,7 +3,7 @@
 The RTL bakes in tables that must match the art and levels in flash (the art frame table, the
 item and weapon frame numbers); a bitstream programmed without its game data would draw the
 wrong frames. data_id() is a CRC-32 of the sprite art and every level item, folded to 16 bits
-(never 0 or 1: older images hold 1 there as a format version).
+(never 0 or 1).
 
     tools/flash_image/make_gamedata.py   writes it at byte 8 of the image header
     tools/model/build_assets.py          writes it as DATA_ID into rtl/pkg/game_tables_pkg.vhd

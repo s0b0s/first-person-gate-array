@@ -12,12 +12,11 @@
 -- Description:    64 x 64 tile map, 24-bit words (fields TILE_* in
 --                 game_pkg), index y * 64 + x.
 --                   port A: read only, ray engine DDA walk
---                   port B: read/write, one user at a time: the level or
---                           asset loader, game_seq or game_core, the floor
---                           caster and the overlay's minimap
---                 Reads registered (1 clock). Powers up with the flat
---                 maze from map_init_pkg, so game_top runs without a flash
---                 load; shooter_top loads each level over it.
+--                   port B: read/write, one user at a time: the asset
+--                           loader, the game core, the floor caster
+--                 Reads registered (1 clock). Powers up with level 1 from
+--                 map_init_pkg; the asset loader writes the level from
+--                 flash over it at each level start.
 --                 Clock domain: clk_i (system).
 --
 -- Dependencies:   VHDL-93, IEEE.std_logic_1164, IEEE.numeric_std,
@@ -48,7 +47,7 @@ end tile_map;
 
 architecture arch of tile_map is
 	-- Only port B writes, so a plain signal infers one dual-port BRAM
-	signal ram: tile_array_t := MAZE_TILES;
+	signal ram: tile_array_t := LEVEL1_TILES;
 begin
 	process(clk_i)
 	begin

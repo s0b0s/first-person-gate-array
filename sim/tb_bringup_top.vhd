@@ -19,13 +19,16 @@
 --                   display word (PCB on, locked, pattern and tint 0)
 --                 - a make code sets the key register and history, a
 --                   break code clears it
---                 - SRAM self-test clean; no late frames or fetch overruns
+--                 - SRAM self-test clean and past phase 0; at least 2
+--                   frames swapped, no late frames or fetch overruns
 --                 - status page rows without live values match the golden
---                 - VGA timing and I2S format clean, tone present
+--                 - no VGA timing, SRAM timing or flash protocol errors;
+--                   no I2S format errors after pcb_on and over 100 I2S
+--                   samples received; nothing sent to the keyboard
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
---                 std.textio, tb_pkg, bringup_top and everything under it,
---                 all models
+--                 std.textio, tb_pkg, game_pkg, bringup_top and everything
+--                 under it, all models
 --
 -- Revision:
 -- Revision 0.01 - File Created
@@ -33,6 +36,7 @@
 -- Revision 1.01 - Procedure-based checks instead of a protected type
 -- Revision 1.02 - UART at 4 Mbaud, display word
 -- Revision 1.03 - UART at 12 Mbaud
+-- Revision 1.04 - Header lists the audio and error checks as coded
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------

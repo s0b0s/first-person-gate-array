@@ -11,23 +11,25 @@
 -- Tool versions:  Vivado 2025.1 xsim, VHDL-2008
 -- Description:    Self-checking testbench for frame_renderer (walls,
 --                 sprites, overlay) against whole model frames in
---                 sim/golden/frame_cases.txt (tools/model/frame.py): a
---                 briefing screen, the first two level 1 frames back to
---                 back (the minimap's seen set grows), sprites with an
---                 opening door, a debug overlay, and two level 3 heights
---                 frames (sprites on raised floors, clipped against
---                 render_top's clip lists).
---                 Tile map and sprite table sit in 1-clock RAMs; unwritten
---                 framebuffer pixels read as (expected xor 5A), so any
---                 missed write is a mismatch. Cases with clear = 1 pulse
---                 seen_clear_i first, with start_i on the same clock (even
---                 cases) or 100 clocks later (odd cases). Art reads get
---                 random grants and data SRAM_LATENCY clocks later from
---                 build/art.bin at ART_BASE; the pixel port is ready
---                 READY_PCT percent of clocks.
---                 Checks per case: whole image, buffer bit of every write,
---                 one done_o, busy_o low after it, and (3D frames) the
---                 hitscan spans. Prints busy clocks and cycles_o.
+--                 sim/golden/frame_cases.txt (tools/model/frame.py, format
+--                 in golden2.py): the title page, the first two level 1
+--                 frames, a frame with sprites and a partly open door, a
+--                 debug overlay and the death screen (finale session).
+--                 Per case it sets the camera, the door table, the sprite
+--                 table (7 fields with the floor height), the 8 HUD fields
+--                 and the 4 debug counters; tile map (two read ports) and
+--                 sprite table sit in 1-clock RAMs. Unwritten framebuffer
+--                 pixels read as (expected xor 5A), so any missed write is
+--                 a mismatch. start_i comes at once (even cases) or 100
+--                 clocks later (odd cases); the buffer bit alternates.
+--                 Art reads get grants GNT_PCT percent of clocks and data
+--                 4 clocks later from build/art.bin at ART_BASE; the pixel
+--                 port is ready READY_PCT percent of clocks.
+--                 Checks per case: whole image, one done_o, busy_o low
+--                 after it, and on 3D frames (not the title, death or
+--                 score page) the hitscan spans. At the end: buffer bit of
+--                 every write, no SRAM reads outside the art. Prints busy
+--                 clocks and cycles_o.
 --
 -- Dependencies:   VHDL-2008, IEEE.std_logic_1164, IEEE.numeric_std,
 --                 IEEE.math_real, std.textio, tb_pkg, frame_renderer and
@@ -40,6 +42,7 @@
 -- Revision 1.01 - Procedure-based checks instead of a protected type;
 --                 expected image in a variable of the stimulus process,
 --                 written pixels in a signal of the write process
+-- Revision 1.02 - Six cases on the flat levels, no seen-tile clear
 -- Additional Comments:
 --                 None.
 --------------------------------------------------------------------------
@@ -73,11 +76,7 @@ architecture arch of tb_frame_renderer is
 			angle_i: in std_logic_vector(ANGLE_BITS - 1 downto 0);
 			eye_i: in std_logic_vector(EYE_BITS - 1 downto 0);
 			doors_i: in std_logic_vector(DOORS_BITS - 1 downto 0);
-			fx_i: in std_logic_vector(FX_BITS - 1 downto 0);
-			player_x_i: in std_logic_vector(POS_BITS - 1 downto 0);
-			player_y_i: in std_logic_vector(POS_BITS - 1 downto 0);
 			hud_i: in std_logic_vector(HUD_BITS - 1 downto 0);
-			keypos_i: in std_logic_vector(KEYPOS_BITS - 1 downto 0);
 			debug_i: in std_logic_vector(4 * 24 - 1 downto 0);
 			buf_i: in std_logic;
 			spr_addr_o: out std_logic_vector(4 downto 0);
@@ -88,7 +87,6 @@ architecture arch of tb_frame_renderer is
 			span_raddr_i: in std_logic_vector(4 downto 0);
 			span_rdata_o: out std_logic_vector(SPAN_BITS - 1 downto 0);
 			span_count_o: out std_logic_vector(5 downto 0);
-			seen_clear_i: in std_logic;
 			map_a_addr_o: out std_logic_vector(11 downto 0);
 			map_a_data_i: in std_logic_vector(23 downto 0);
 			map_b_addr_o: out std_logic_vector(11 downto 0);
@@ -103,13 +101,12 @@ architecture arch of tb_frame_renderer is
 			pix_data_o: out std_logic_vector(PIXW_BITS - 1 downto 0);
 			busy_o: out std_logic;
 			done_o: out std_logic;
-			cycles_o: out std_logic_vector(23 downto 0);
-			sprite_pixels_o: out std_logic_vector(15 downto 0)
+			cycles_o: out std_logic_vector(23 downto 0)
 		);
 	end component;
 
 	constant PERIOD: time := 10 ns;
-	constant N_CASES: natural := 7;
+	constant N_CASES: natural := 6;
 	constant PIXELS: natural := 320 * 240;
 	constant ART_MAX: natural := 262144; -- Art window of the SRAM model, bytes
 	constant SRAM_LATENCY: natural := 4; -- Clocks from grant to rvalid
@@ -125,15 +122,13 @@ architecture arch of tb_frame_renderer is
 	signal clk: std_logic := '0';
 	signal rst: std_logic := '1';
 	signal finished: boolean := false;
-	signal start, seen_clear: std_logic := '0';
+	signal start: std_logic := '0';
 	signal buf: std_logic := '0';
-	signal cam_x, cam_y, player_x, player_y: std_logic_vector(POS_BITS - 1 downto 0) := (others => '0');
+	signal cam_x, cam_y: std_logic_vector(POS_BITS - 1 downto 0) := (others => '0');
 	signal angle: std_logic_vector(ANGLE_BITS - 1 downto 0) := (others => '0');
 	signal eye: std_logic_vector(EYE_BITS - 1 downto 0) := (others => '0');
 	signal doors: std_logic_vector(DOORS_BITS - 1 downto 0) := (others => '0');
-	signal fx: std_logic_vector(FX_BITS - 1 downto 0) := (others => '0');
 	signal hud: std_logic_vector(HUD_BITS - 1 downto 0) := (others => '0');
-	signal keypos: std_logic_vector(KEYPOS_BITS - 1 downto 0) := (others => '0');
 	signal debug: std_logic_vector(4 * 24 - 1 downto 0) := (others => '0');
 	signal tiles: tiles_t := (others => (others => '0'));
 	signal sprs: spr_ram_t := (others => (others => '0'));
@@ -187,11 +182,7 @@ begin
 			angle_i => angle,
 			eye_i => eye,
 			doors_i => doors,
-			fx_i => fx,
-			player_x_i => player_x,
-			player_y_i => player_y,
 			hud_i => hud,
-			keypos_i => keypos,
 			debug_i => debug,
 			buf_i => buf,
 			spr_addr_o => spr_addr,
@@ -202,7 +193,6 @@ begin
 			span_raddr_i => span_raddr,
 			span_rdata_o => span_rdata,
 			span_count_o => span_count,
-			seen_clear_i => seen_clear,
 			map_a_addr_o => map_a_addr,
 			map_a_data_i => map_a_data,
 			map_b_addr_o => map_b_addr,
@@ -217,8 +207,7 @@ begin
 			pix_data_o => pix_data,
 			busy_o => busy,
 			done_o => done,
-			cycles_o => cycles,
-			sprite_pixels_o => open
+			cycles_o => cycles
 		);
 
 	-- Tile map (two read ports) and sprite table, read one clock after the address
@@ -345,15 +334,13 @@ begin
 		variable name: string(1 to 12);
 		variable s6: string(1 to 6);
 		variable s640: string(1 to 640);
-		variable hv, n, clear, flow: integer;
+		variable hv, n, flow: integer;
 		variable v1, v2, v3, v4, v5, v6, v7: integer;
-		type hvals_t is array (0 to 19) of integer;
+		type hvals_t is array (0 to 7) of integer;
 		variable h: hvals_t;
 		variable hw: std_logic_vector(HUD_BITS - 1 downto 0);
-		variable kp: std_logic_vector(KEYPOS_BITS - 1 downto 0);
 		variable dv: std_logic_vector(4 * 24 - 1 downto 0);
 		variable dw: std_logic_vector(DOORS_BITS - 1 downto 0);
-		variable fxw: std_logic_vector(FX_BITS - 1 downto 0);
 		variable e: std_logic_vector(SPR_BITS - 1 downto 0);
 		variable t: tiles_t;
 		variable st: spr_ram_t;
@@ -368,18 +355,17 @@ begin
 		wait until (rst = '0');
 		wait until rising_edge(clk);
 		for k in 0 to N_CASES - 1 loop
-			-- C k name clear
+			-- C k name
 			readline(gf, l);
 			read(l, c);
 			read(l, hv);
 			read(l, c);
 			name := (others => ' ');
 			for i in name'range loop
+				exit when (l'length = 0);
 				read(l, c);
-				exit when (c = ' ');
 				name(i) := c;
 			end loop;
-			read(l, clear);
 			-- K camera x, y, angle, eye
 			readline(gf, l);
 			read(l, c);
@@ -391,24 +377,6 @@ begin
 			cam_y <= u(v2, POS_BITS);
 			angle <= u(v3, ANGLE_BITS);
 			eye <= u(v4, EYE_BITS);
-			-- L player x, y, angle (the angle equals the camera's)
-			readline(gf, l);
-			read(l, c);
-			read(l, v1);
-			read(l, v2);
-			read(l, v3);
-			player_x <= u(v1, POS_BITS);
-			player_y <= u(v2, POS_BITS);
-			-- X effects: light offsets of the four light types (signed), animation frame
-			readline(gf, l);
-			read(l, c);
-			for i in 0 to 3 loop
-				read(l, v4);
-				fxw(FX_LMOD_W * i + FX_LMOD_W - 1 downto FX_LMOD_W * i) := std_logic_vector(to_signed(v4, FX_LMOD_W));
-			end loop;
-			read(l, v4);
-			fxw(FX_ANIM_HI downto FX_ANIM_LO) := u(v4, 2);
-			fx <= fxw;
 			-- O door table: n, then x y open per active door
 			readline(gf, l);
 			read(l, c);
@@ -453,58 +421,23 @@ begin
 			-- H HUD values in the order of HUD_KEYS (tools/model/golden2.py)
 			readline(gf, l);
 			read(l, c);
-			for i in 0 to 19 loop
+			for i in 0 to 7 loop
 				read(l, hv);
 				h(i) := hv;
 			end loop;
 			flow := h(0);
 			hw := (others => '0');
 			hw(HUD_FLOW_HI downto HUD_FLOW_LO) := u(h(0), 3);
-			hw(HUD_LEVEL_HI downto HUD_LEVEL_LO) := u(h(1), 2);
-			hw(HUD_HEALTH_HI downto HUD_HEALTH_LO) := u(h(2), 8);
-			hw(HUD_ARMOR_HI downto HUD_ARMOR_LO) := u(h(3), 8);
-			hw(HUD_AMMO_HI downto HUD_AMMO_LO) := u(h(4), 8);
-			hw(HUD_WEAPON_HI downto HUD_WEAPON_LO) := u(h(5), 2);
-			hw(HUD_KEYS_HI downto HUD_KEYS_LO) := u(h(6), 2);
-			hw(HUD_WFRAME_HI downto HUD_WFRAME_LO) := u(h(7), 8);
-			hw(HUD_BOB_HI downto HUD_BOB_LO) := u(h(8), 3);
-			hw(HUD_MSG_HI downto HUD_MSG_LO) := u(h(9), 4);
-			hw(HUD_KILLS_HI downto HUD_KILLS_LO) := u(h(10), 6);
-			hw(HUD_TKILLS_HI downto HUD_TKILLS_LO) := u(h(11), 6);
-			hw(HUD_ITEMS_HI downto HUD_ITEMS_LO) := u(h(12), 6);
-			hw(HUD_TITEMS_HI downto HUD_TITEMS_LO) := u(h(13), 6);
-			hw(HUD_SECRETS_HI downto HUD_SECRETS_LO) := u(h(14), 4);
-			hw(HUD_TSECRETS_HI downto HUD_TSECRETS_LO) := u(h(15), 4);
-			hw(HUD_TMIN_HI downto HUD_TMIN_LO) := u(h(16), 7);
-			hw(HUD_TSEC_HI downto HUD_TSEC_LO) := u(h(17), 6);
-			if (h(18) /= 0) then
-				hw(HUD_AUTOMAP) := '1';
-			end if;
-			if (h(19) /= 0) then
+			hw(HUD_HEALTH_HI downto HUD_HEALTH_LO) := u(h(1), 8);
+			hw(HUD_ARMOR_HI downto HUD_ARMOR_LO) := u(h(2), 8);
+			hw(HUD_AMMO_HI downto HUD_AMMO_LO) := u(h(3), 8);
+			hw(HUD_WEAPON_HI downto HUD_WEAPON_LO) := u(h(4), 2);
+			hw(HUD_WFRAME_HI downto HUD_WFRAME_LO) := u(h(5), 8);
+			hw(HUD_BOB_HI downto HUD_BOB_LO) := u(h(6), 3);
+			if (h(7) /= 0) then
 				hw(HUD_DEBUG) := '1';
 			end if;
 			hud <= hw;
-			-- A keys on the floor: kind (5 blue, 6 red; actors.I_KEY1, I_KEY2), tile x, tile y
-			readline(gf, l);
-			read(l, c);
-			read(l, n);
-			kp := (others => '0');
-			for i in 0 to n - 1 loop
-				read(l, v1);
-				read(l, v2);
-				read(l, v3);
-				-- Each key field: present bit, then tile x (6 bits), then tile y (6 bits)
-				if (v1 = 5) then
-					kp(KEYPOS_BLUE) := '1';
-					kp(KEYPOS_BLUE + 6 downto KEYPOS_BLUE + 1) := u(v2, 6);
-					kp(KEYPOS_BLUE + 12 downto KEYPOS_BLUE + 7) := u(v3, 6);
-				else
-					kp(KEYPOS_RED) := '1';
-					kp(KEYPOS_RED + 6 downto KEYPOS_RED + 1) := u(v2, 6);
-					kp(KEYPOS_RED + 12 downto KEYPOS_RED + 7) := u(v3, 6);
-				end if;
-			end loop;
-			keypos <= kp;
 			-- D 4 debug counters
 			readline(gf, l);
 			read(l, c);
@@ -546,31 +479,17 @@ begin
 			clear_store <= false;
 			wait until rising_edge(clk);
 
-			-- Start the frame (after a seen clear when the case asks for one)
+			-- Start the frame (even cases at once, odd ones 100 clocks later)
 			dones0 := dones;
 			clocks := 0;
-			if (clear = 1) then
-				-- Even cases start on the clear's clock, odd ones 100 clocks after it
-				seen_clear <= '1';
-				if ((k mod 2) = 0) then
-					start <= '1';
-				end if;
-				wait until rising_edge(clk);
-				seen_clear <= '0';
-				start <= '0';
-				if ((k mod 2) = 1) then
-					for i in 1 to 100 loop
-						wait until rising_edge(clk);
-					end loop;
-					start <= '1';
+			if ((k mod 2) = 1) then
+				for i in 1 to 100 loop
 					wait until rising_edge(clk);
-					start <= '0';
-				end if;
-			else
-				start <= '1';
-				wait until rising_edge(clk);
-				start <= '0';
+				end loop;
 			end if;
+			start <= '1';
+			wait until rising_edge(clk);
+			start <= '0';
 			while (done /= '1') loop
 				wait until rising_edge(clk);
 				if (busy = '1') then
@@ -610,7 +529,7 @@ begin
 			readline(gf, l);
 			read(l, c);
 			read(l, n);
-			if ((flow /= 0) and (flow /= 1) and (flow /= 5) and (flow /= 6)) then
+			if ((flow /= 0) and (flow /= 4) and (flow /= 5)) then -- Not the title, death or score page
 				check(to_integer(unsigned(span_count)) = n, "case " & integer'image(k) &
 					": span count " & integer'image(to_integer(unsigned(span_count))) & " want " &
 					integer'image(n), checks, errors);
