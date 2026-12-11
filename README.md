@@ -298,9 +298,31 @@ Run every command from the repository root.
    `build/gamedata.bin`.
 3. Optionally, run every testbench with `python scripts/run_sim.py` (the full-system test
    takes the longest).
-4. Build with `vivado -mode batch -source scripts/build.tcl -tclargs shooter_top`. This writes
-   `build/shooter_top/shooter_top.bit` and `shooter_top.mcs`. `bringup_top` (board and wiring
-   test pages) builds the same way.
+4. Build the bitstream and the flash image with the script:
+   `vivado -mode batch -source scripts/build.tcl -tclargs shooter_top` writes
+   `build/shooter_top/shooter_top.bit` and `shooter_top.mcs` (bitstream and game data
+   together). `bringup_top` (board and wiring test pages) builds the same way.
+
+   Optionally, do the same build by hand in the Vivado window:
+
+   1. Create a new RTL project for the part `xc7a35tcpg236-1`, inside `build/` (for example
+      `build/vivado/`) so it stays out of git.
+   2. Add Sources: Add Directories with `rtl/` (its subfolders are included), file type VHDL
+      (not VHDL 2008), "Copy sources into project" unchecked; then add the constraints file
+      `constraints/cmod_a7_shooter.xdc`. Set `shooter_top` (or `bringup_top`) as the top.
+   3. In Settings, Implementation: Place Design directive ExtraTimingOpt, Post-Place Phys Opt
+      Design enabled with directive AggressiveExplore, Route Design directive Explore. The
+      default strategy misses timing by a few hundredths of a nanosecond.
+   4. Run Synthesis, Run Implementation and Generate Bitstream. The bitstream is written to
+      `<project>.runs/impl_1/shooter_top.bit`; Open Implemented Design shows the layout, and
+      Report Timing Summary and Report Utilization show the results.
+   5. Tools, Generate Memory Configuration File: format MCS, custom memory size 4 MB,
+      interface SPIx4; load the bitstream at address 0x00000000 and, under Load data files,
+      `build/gamedata.bin` at 0x00220000 (both direction up).
+
+   Vivado shows a few reviewed messages and design checks as warnings that `build.tcl`
+   lowers to INFO or waives (listed with the reasons near the top of the script); they are
+   expected.
 5. In the Vivado Hardware Manager, add the configuration memory device and program
    `shooter_top.mcs` into the board's flash. It holds both the design and the game data (art,
    level, sounds and music). Loading only the `.bit` keeps whatever game data the flash already
